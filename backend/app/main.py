@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +20,7 @@ from app.config import settings
 from app.database import close_pool, init_pool
 from app.routers import auth as auth_router
 from app.routers import client as client_router
+from app.routers import map_points as map_points_router
 from app.routers import owner as owner_router
 from app.routers import super_admin as super_admin_router
 
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     await init_pool()
 
-    # Подключаем отдельные Telegram-боты всех парков, у которых сохранён токен.
+    # РџРѕРґРєР»СЋС‡Р°РµРј РѕС‚РґРµР»СЊРЅС‹Рµ Telegram-Р±РѕС‚С‹ РІСЃРµС… РїР°СЂРєРѕРІ, Сѓ РєРѕС‚РѕСЂС‹С… СЃРѕС…СЂР°РЅС‘РЅ С‚РѕРєРµРЅ.
     if settings.use_webhook and settings.webhook_url:
         from app.database import get_pool
         async with get_pool().acquire() as conn:
@@ -45,7 +46,7 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Failed to configure Telegram bot for park %s", park["id"])
 
-    # Старый общий бот оставлен для обратной совместимости.
+    # РЎС‚Р°СЂС‹Р№ РѕР±С‰РёР№ Р±РѕС‚ РѕСЃС‚Р°РІР»РµРЅ РґР»СЏ РѕР±СЂР°С‚РЅРѕР№ СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё.
     if not settings.use_webhook:
         try:
             await delete_webhook()
@@ -85,6 +86,7 @@ app.include_router(auth_router.router)
 app.include_router(super_admin_router.router)
 app.include_router(owner_router.router)
 app.include_router(client_router.router)
+app.include_router(map_points_router.router)
 
 uploads_path = Path(settings.upload_dir)
 uploads_path.mkdir(parents=True, exist_ok=True)
@@ -93,7 +95,7 @@ app.mount("/uploads", StaticFiles(directory=uploads_path), name="uploads")
 
 @app.post("/tg/webhook/{park_id}")
 async def tg_park_webhook(park_id: int, request: Request):
-    """Webhook отдельного Telegram-бота арендатора."""
+    """Webhook РѕС‚РґРµР»СЊРЅРѕРіРѕ Telegram-Р±РѕС‚Р° Р°СЂРµРЅРґР°С‚РѕСЂР°."""
     from app.database import get_pool
     async with get_pool().acquire() as conn:
         token = await conn.fetchval(
@@ -107,7 +109,7 @@ async def tg_park_webhook(park_id: int, request: Request):
 
 @app.post("/tg/webhook")
 async def tg_webhook_legacy(request: Request):
-    """Webhook общего платформенного бота (совместимость со старой конфигурацией)."""
+    """Webhook РѕР±С‰РµРіРѕ РїР»Р°С‚С„РѕСЂРјРµРЅРЅРѕРіРѕ Р±РѕС‚Р° (СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚СЊ СЃРѕ СЃС‚Р°СЂРѕР№ РєРѕРЅС„РёРіСѓСЂР°С†РёРµР№)."""
     from aiogram.types import Update
     data = await request.json()
     update = Update.model_validate(data, context={"bot": get_bot()})

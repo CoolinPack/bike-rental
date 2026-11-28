@@ -1,5 +1,5 @@
-// SVG-иконки 20×20 для таб-бара и интерфейса.
-// Стиль — stroke, как в новой UI (.ic).
+// SVG-РёРєРѕРЅРєРё 20Г—20 РґР»СЏ С‚Р°Р±-Р±Р°СЂР° Рё РёРЅС‚РµСЂС„РµР№СЃР°.
+// РЎС‚РёР»СЊ вЂ” stroke, РєР°Рє РІ РЅРѕРІРѕР№ UI (.ic).
 export function IconCatalog() {
   return (
     <svg className="tab-icon" viewBox="0 0 24 24" fill="none"
@@ -112,6 +112,18 @@ export function IconPayments() {
       <rect x="2" y="6" width="20" height="13" rx="2" />
       <path d="M2 10h20" />
       <path d="M7 15h4" />
+    </svg>
+  );
+}
+
+export function IconMap() {
+  return (
+    <svg className="tab-icon" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth={1.75}
+      strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z" />
+      <path d="M9 3v15M15 6v15" />
+      <circle cx="12" cy="11" r="2" />
     </svg>
   );
 }
