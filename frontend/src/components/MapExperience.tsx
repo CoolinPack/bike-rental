@@ -1,9 +1,13 @@
 ﻿
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
+import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./MapExperience.css";
 import { api } from "../api/client";
+
+// Явно подключаем Worker для MapLibre GL JS 6 + Vite.
+maplibregl.setWorkerUrl(mapWorkerUrl);
 
 type Category =
   | "food"
