@@ -105,6 +105,7 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [mapError, setMapError] = useState("");
 
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState<PointForm>(EMPTY_FORM);
@@ -216,6 +217,17 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
     });
 
     mapRef.current = map;
+
+    // Диагностика ошибок загрузки карты, стиля и тайлов.
+    map.on("error", (event) => {
+      console.error("[MapLibre]", event.error);
+
+      setMapError((current) =>
+        current ||
+        event.error?.message ||
+        "Неизвестная ошибка загрузки карты"
+      );
+    });
 
     map.addControl(
       new maplibregl.NavigationControl(),
@@ -646,6 +658,28 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
             ref={mapContainer}
             className="map-canvas"
           />
+
+          {mapError && (
+            <div
+              style={{
+                position: "absolute",
+                top: 12,
+                left: 12,
+                right: 12,
+                zIndex: 20,
+                padding: 12,
+                background: "#fff0f0",
+                color: "#9b2020",
+                borderRadius: 10,
+                fontSize: 12,
+                overflowWrap: "anywhere",
+                boxShadow: "0 2px 10px rgba(0,0,0,0.12)",
+              }}
+            >
+              <strong>Ошибка загрузки карты:</strong>
+              <div>{mapError}</div>
+            </div>
+          )}
 
           {adding && (
             <div className="map-hint">

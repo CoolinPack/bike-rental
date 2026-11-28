@@ -63,7 +63,7 @@ function App() {
       .finally(() => setLoading(false));
   }, [setMe, setInitData]);
 
-  if (loading) return <div className="empty">Р—Р°РіСЂСѓР·РєР°вЂ¦</div>;
+  if (loading) return <div className="empty">Загрузка…</div>;
 
   if (!me) {
     return (
@@ -71,7 +71,7 @@ function App() {
         <h1 className="page-title">Bike Rental</h1>
         <div className="card col">
           <div className="muted">
-            РћС‚РєСЂРѕР№ СЌС‚Рѕ РїСЂРёР»РѕР¶РµРЅРёРµ РёР· Telegram вЂ” РёР»Рё РІСЃС‚Р°РІСЊ С‚РµСЃС‚РѕРІС‹Р№ initData.
+            Открой это приложение из Telegram — или вставь тестовый initData.
           </div>
           <textarea
             className="input"
@@ -87,7 +87,7 @@ function App() {
               window.location.reload();
             }}
           >
-            Р’РѕР№С‚Рё
+            Войти
           </button>
           {error && <div style={{ color: "var(--danger)" }}>{error}</div>}
         </div>
@@ -102,9 +102,9 @@ function App() {
           element={
             <Layout
               tabs={[
-                { to: "/catalog", label: "РљР°С‚Р°Р»РѕРі", icon: <IconCatalog /> },
+                { to: "/catalog", label: "Каталог", icon: <IconCatalog /> },
                 { to: "/map", label: "Карта", icon: <IconMap /> },
-                { to: "/history", label: "РСЃС‚РѕСЂРёСЏ", icon: <IconHistory /> },
+                { to: "/history", label: "История", icon: <IconHistory /> },
               ]}
             />
           }
@@ -125,12 +125,12 @@ function App() {
           element={
             <Layout
               tabs={[
-                { to: "/garage", label: "Р“Р°СЂР°Р¶", icon: <IconGarage /> },
+                { to: "/garage", label: "Гараж", icon: <IconGarage /> },
                 { to: "/map-points", label: "Точки", icon: <IconMap /> },
-                { to: "/expenses", label: "Р Р°СЃС…РѕРґС‹", icon: <IconExpenses /> },
-                { to: "/requests", label: "Р—Р°СЏРІРєРё", icon: <IconRequests /> },
-                { to: "/analytics", label: "РђРЅР°Р»РёС‚РёРєР°", icon: <IconAnalytics /> },
-                { to: "/profile", label: "РџСЂРѕС„РёР»СЊ", icon: <IconProfile /> },
+                { to: "/expenses", label: "Расходы", icon: <IconExpenses /> },
+                { to: "/requests", label: "Заявки", icon: <IconRequests /> },
+                { to: "/analytics", label: "Аналитика", icon: <IconAnalytics /> },
+                { to: "/profile", label: "Профиль", icon: <IconProfile /> },
               ]}
             />
           }
@@ -154,9 +154,9 @@ function App() {
         element={
           <Layout
             tabs={[
-              { to: "/summary", label: "РЎРІРѕРґРєР°", icon: <IconSummary /> },
-              { to: "/parks", label: "РџР°СЂРєРё", icon: <IconParks /> },
-              { to: "/payments", label: "РћРїР»Р°С‚С‹", icon: <IconPayments /> },
+              { to: "/summary", label: "Сводка", icon: <IconSummary /> },
+              { to: "/parks", label: "Парки", icon: <IconParks /> },
+              { to: "/payments", label: "Оплаты", icon: <IconPayments /> },
             ]}
           />
         }
