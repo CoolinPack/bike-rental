@@ -51,11 +51,7 @@ const CATEGORIES: {
   { value: "parking", label: "Парковки", color: "#7778e8" },
   { value: "bike", label: "Байки", color: "#25a879" },
   { value: "beach", label: "Пляжи", color: "#1aa6ba" },
-  {
-    value: "attraction",
-    label: "Достопримечательности",
-    color: "#a15bd0",
-  },
+  { value: "attraction", label: "Достопримечательности", color: "#a15bd0" },
   { value: "other", label: "Другое", color: "#8393a5" },
 ];
 
@@ -68,9 +64,7 @@ const EMPTY_FORM: PointForm = {
   longitude: 109.1967,
 };
 
-function toGeoJSON(
-  points: MapPoint[]
-): GeoJSON.FeatureCollection {
+function toGeoJSON(points: MapPoint[]): GeoJSON.FeatureCollection {
   return {
     type: "FeatureCollection",
     features: points.map((point) => ({
@@ -92,23 +86,18 @@ function photoUrl(url: string) {
   return url;
 }
 
-export function MapExperience({
-  owner = false,
-}: {
-  owner?: boolean;
-}) {
+export function MapExperience({ owner = false }: { owner?: boolean }) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const pointsRef = useRef<MapPoint[]>([]);
   const filteredPointsRef = useRef<MapPoint[]>([]);
   const addingRef = useRef(false);
 
   const selectRef = useRef<(id: number) => void>(() => {});
-  const addPositionRef = useRef<
-    (lat: number, lng: number) => void
-  >(() => {});
+  const addPositionRef = useRef<(lat: number, lng: number) => void>(() => {});
 
   const [points, setPoints] = useState<MapPoint[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -128,6 +117,7 @@ export function MapExperience({
 
   const [saving, setSaving] = useState(false);
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
 
   const loadPoints = useCallback(async () => {
     setLoading(true);
@@ -147,9 +137,7 @@ export function MapExperience({
       );
     } catch (e) {
       setError(
-        e instanceof Error
-          ? e.message
-          : "Не удалось загрузить места"
+        e instanceof Error ? e.message : "Не удалось загрузить места"
       );
     } finally {
       setLoading(false);
@@ -213,7 +201,6 @@ export function MapExperience({
   const selected =
     points.find((point) => point.id === selectedId) ?? null;
 
-  // Создание карты без кнопок масштаба и компаса.
   useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
 
@@ -238,7 +225,7 @@ export function MapExperience({
       );
     });
 
-    // Оставляем только определение местоположения.
+    // Геолокация в нижнем правом углу карты.
     map.addControl(
       new maplibregl.GeolocateControl({
         positionOptions: {
@@ -248,7 +235,7 @@ export function MapExperience({
         showUserLocation: true,
         showAccuracyCircle: true,
       }),
-      "top-right"
+      "bottom-right"
     );
 
     map.on("load", () => {
@@ -319,66 +306,50 @@ export function MapExperience({
         },
       });
 
-      map.on(
-        "click",
-        "map-points-clusters",
-        (event: maplibregl.MapLayerMouseEvent) => {
-          const features = map.queryRenderedFeatures(event.point, {
-            layers: ["map-points-clusters"],
+      map.on("click", "map-points-clusters", (event) => {
+        const features = map.queryRenderedFeatures(event.point, {
+          layers: ["map-points-clusters"],
+        });
+
+        const feature = features[0];
+        if (!feature) return;
+
+        const clusterId = feature.properties?.cluster_id;
+
+        const source = map.getSource(
+          "map-points"
+        ) as maplibregl.GeoJSONSource;
+
+        source.getClusterExpansionZoom(clusterId).then((zoom: number) => {
+          const coordinates = (
+            feature.geometry as GeoJSON.Point
+          ).coordinates;
+
+          map.easeTo({
+            center: coordinates as [number, number],
+            zoom,
           });
+        });
+      });
 
-          const feature = features[0];
-          if (!feature) return;
+      map.on("click", "map-points-single", (event) => {
+        const feature = map.queryRenderedFeatures(event.point, {
+          layers: ["map-points-single"],
+        })[0];
 
-          const clusterId = feature.properties?.cluster_id;
+        const id = Number(feature?.properties?.id);
 
-          const source = map.getSource(
-            "map-points"
-          ) as maplibregl.GeoJSONSource;
+        if (id) selectRef.current(id);
+      });
 
-          source
-            .getClusterExpansionZoom(clusterId)
-            .then((zoom: number) => {
-              const coordinates = (
-                feature.geometry as GeoJSON.Point
-              ).coordinates;
-
-              map.easeTo({
-                center: coordinates as [number, number],
-                zoom,
-              });
-            });
-        }
-      );
-
-      map.on(
-        "click",
-        "map-points-single",
-        (event: maplibregl.MapLayerMouseEvent) => {
-          const feature = map.queryRenderedFeatures(event.point, {
-            layers: ["map-points-single"],
-          })[0];
-
-          const id = Number(feature?.properties?.id);
-
-          if (id) selectRef.current(id);
-        }
-      );
-
-      map.on("click", (event: maplibregl.MapMouseEvent) => {
+      map.on("click", (event) => {
         const hits = map.queryRenderedFeatures(event.point, {
-          layers: [
-            "map-points-clusters",
-            "map-points-single",
-          ],
+          layers: ["map-points-clusters", "map-points-single"],
         });
 
         if (hits.length || !addingRef.current) return;
 
-        addPositionRef.current(
-          event.lngLat.lat,
-          event.lngLat.lng
-        );
+        addPositionRef.current(event.lngLat.lat, event.lngLat.lng);
       });
 
       map.on("mouseenter", "map-points-single", () => {
@@ -399,7 +370,6 @@ export function MapExperience({
     };
   }, []);
 
-  // Пересчёт размеров карты при переключении вида.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || view !== "map") return;
@@ -409,7 +379,6 @@ export function MapExperience({
     });
   }, [view]);
 
-  // Перетаскиваемый маркер для создания или изменения точки.
   useEffect(() => {
     if (!formOpen || !owner || !mapRef.current) {
       markerRef.current?.remove();
@@ -421,9 +390,8 @@ export function MapExperience({
 
     const marker = new maplibregl.Marker({
       color:
-        CATEGORIES.find(
-          (item) => item.value === form.category
-        )?.color || "#8393a5",
+        CATEGORIES.find((item) => item.value === form.category)?.color ||
+        "#8393a5",
       draggable: true,
     })
       .setLngLat([form.longitude, form.latitude])
@@ -465,6 +433,7 @@ export function MapExperience({
     setForm({ ...EMPTY_FORM });
     setEditingId(null);
     setPhotoFiles([]);
+    setCategoryMenuOpen(false);
     setAdding(true);
     setFormOpen(false);
     setError("");
@@ -476,6 +445,11 @@ export function MapExperience({
     setFormOpen(false);
     setPhotoFiles([]);
     setEditingId(null);
+    setCategoryMenuOpen(false);
+
+    if (photoInputRef.current) {
+      photoInputRef.current.value = "";
+    }
 
     markerRef.current?.remove();
     markerRef.current = null;
@@ -493,8 +467,22 @@ export function MapExperience({
 
     setEditingId(point.id);
     setPhotoFiles([]);
+    setCategoryMenuOpen(false);
     setFormOpen(true);
     setAdding(false);
+  };
+
+  const handlePhotoChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    setPhotoFiles(files.slice(0, 10));
+  };
+
+  const removePhoto = (index: number) => {
+    setPhotoFiles((current) => current.filter((_, i) => i !== index));
+
+    if (photoInputRef.current) {
+      photoInputRef.current.value = "";
+    }
   };
 
   const savePoint = async (event: React.FormEvent) => {
@@ -514,11 +502,7 @@ export function MapExperience({
           form
         );
       } else {
-        saved = await api.post<MapPoint>(
-          "/owner/map-points",
-          form
-        );
-
+        saved = await api.post<MapPoint>("/owner/map-points", form);
         setEditingId(saved.id);
       }
 
@@ -530,10 +514,7 @@ export function MapExperience({
 
         data.append("file", file);
 
-        await api.upload(
-          `/owner/map-points/${saved.id}/photos`,
-          data
-        );
+        await api.upload(`/owner/map-points/${saved.id}/photos`, data);
 
         remainingFiles.shift();
         setPhotoFiles([...remainingFiles]);
@@ -543,6 +524,11 @@ export function MapExperience({
       setAdding(false);
       setPhotoFiles([]);
       setEditingId(null);
+      setCategoryMenuOpen(false);
+
+      if (photoInputRef.current) {
+        photoInputRef.current.value = "";
+      }
 
       markerRef.current?.remove();
       markerRef.current = null;
@@ -557,9 +543,7 @@ export function MapExperience({
       });
     } catch (e) {
       setError(
-        e instanceof Error
-          ? e.message
-          : "Не удалось сохранить место"
+        e instanceof Error ? e.message : "Не удалось сохранить место"
       );
     } finally {
       setSaving(false);
@@ -567,18 +551,14 @@ export function MapExperience({
   };
 
   const deletePoint = async (point: MapPoint) => {
-    if (!window.confirm(`Удалить место «${point.name}»?`)) {
-      return;
-    }
+    if (!window.confirm(`Удалить место «${point.name}»?`)) return;
 
     try {
       await api.delete(`/owner/map-points/${point.id}`);
       await loadPoints();
     } catch (e) {
       setError(
-        e instanceof Error
-          ? e.message
-          : "Не удалось удалить место"
+        e instanceof Error ? e.message : "Не удалось удалить место"
       );
     }
   };
@@ -592,6 +572,10 @@ export function MapExperience({
       zoom: 15,
     });
   };
+
+  const selectedCategory =
+    CATEGORIES.find((item) => item.value === form.category) ??
+    CATEGORIES[CATEGORIES.length - 1];
 
   return (
     <div className="map-page">
@@ -609,7 +593,6 @@ export function MapExperience({
         </div>
       </header>
 
-      {/* Поиск и категории сверху */}
       <div className="map-tools">
         <input
           value={search}
@@ -631,9 +614,7 @@ export function MapExperience({
             <button
               key={item.value}
               data-category={item.value}
-              className={
-                category === item.value ? "active" : ""
-              }
+              className={category === item.value ? "active" : ""}
               onClick={() => setCategory(item.value)}
             >
               {item.label}
@@ -642,18 +623,11 @@ export function MapExperience({
         </div>
       </div>
 
-      {error && (
-        <div className="map-error">
-          {error}
-        </div>
-      )}
+      {error && <div className="map-error">{error}</div>}
 
       <div className="map-workspace">
         <div className="map-canvas-wrap">
-          <div
-            ref={mapContainer}
-            className="map-canvas"
-          />
+          <div ref={mapContainer} className="map-canvas" />
 
           {mapError && (
             <div className="map-error">
@@ -665,12 +639,10 @@ export function MapExperience({
           {adding && owner && (
             <div className="map-hint">
               <span>
-                Нажмите на карту, чтобы поставить точку.
-                Маркер можно перемещать.
+                Нажмите на карту, чтобы поставить точку. Маркер можно
+                перемещать.
               </span>
-              <button onClick={cancelAdding}>
-                Отмена
-              </button>
+              <button onClick={cancelAdding}>Отмена</button>
             </div>
           )}
 
@@ -686,20 +658,17 @@ export function MapExperience({
 
               <div className="map-place-content">
                 <div className="map-place-category">
-                  {CATEGORIES.find(
-                    (item) => item.value === selected.category
-                  )?.label}
+                  {
+                    CATEGORIES.find(
+                      (item) => item.value === selected.category
+                    )?.label
+                  }
                 </div>
 
                 <strong>{selected.name}</strong>
 
-                {selected.address && (
-                  <p>{selected.address}</p>
-                )}
-
-                {selected.description && (
-                  <p>{selected.description}</p>
-                )}
+                {selected.address && <p>{selected.address}</p>}
+                {selected.description && <p>{selected.description}</p>}
 
                 <div className="map-place-actions">
                   <button
@@ -717,9 +686,7 @@ export function MapExperience({
 
                   {owner && (
                     <>
-                      <button
-                        onClick={() => editPoint(selected)}
-                      >
+                      <button onClick={() => editPoint(selected)}>
                         Изменить
                       </button>
 
@@ -740,9 +707,7 @@ export function MapExperience({
         {view === "list" && (
           <div className="map-list">
             {loading ? (
-              <div className="empty">
-                Загрузка мест...
-              </div>
+              <div className="empty">Загрузка мест...</div>
             ) : (
               filtered.map((point) => (
                 <button
@@ -751,14 +716,9 @@ export function MapExperience({
                   onClick={() => showPoint(point)}
                 >
                   {point.photos[0] ? (
-                    <img
-                      src={photoUrl(point.photos[0])}
-                      alt=""
-                    />
+                    <img src={photoUrl(point.photos[0])} alt="" />
                   ) : (
-                    <div className="map-list-placeholder">
-                      ⌖
-                    </div>
+                    <div className="map-list-placeholder">⌖</div>
                   )}
 
                   <span>
@@ -779,13 +739,9 @@ export function MapExperience({
         )}
       </div>
 
-      {/* Нижняя панель */}
       <div className="map-bottom-bar">
         {owner && (
-          <button
-            className="map-add-button"
-            onClick={openNewPoint}
-          >
+          <button className="map-add-button" onClick={openNewPoint}>
             <span>＋</span>
             Добавить точку
           </button>
@@ -809,10 +765,7 @@ export function MapExperience({
       </div>
 
       {formOpen && owner && (
-        <div
-          className="map-modal-backdrop"
-          onClick={cancelAdding}
-        >
+        <div className="map-modal-backdrop" onClick={cancelAdding}>
           <form
             className="map-modal"
             onSubmit={savePoint}
@@ -821,9 +774,7 @@ export function MapExperience({
             <div className="map-modal-handle" />
 
             <h2>
-              {editingId !== null
-                ? "Изменить место"
-                : "Новая точка"}
+              {editingId !== null ? "Изменить место" : "Новая точка"}
             </h2>
 
             <label>
@@ -833,34 +784,58 @@ export function MapExperience({
                 maxLength={160}
                 value={form.name}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
-                    name: e.target.value,
-                  })
+                  setForm({ ...form, name: e.target.value })
                 }
               />
             </label>
 
-            <label>
+            <label className="map-category-field">
               Категория
-              <select
-                value={form.category}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    category: e.target.value as Category,
-                  })
-                }
+              <button
+                type="button"
+                className="map-category-trigger"
+                aria-haspopup="listbox"
+                aria-expanded={categoryMenuOpen}
+                onClick={() => setCategoryMenuOpen((open) => !open)}
               >
-                {CATEGORIES.map((item) => (
-                  <option
-                    key={item.value}
-                    value={item.value}
-                  >
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+                <span
+                  className="map-category-dot"
+                  style={{ backgroundColor: selectedCategory.color }}
+                />
+                <span>{selectedCategory.label}</span>
+                <span className="map-category-chevron">
+                  {categoryMenuOpen ? "⌃" : "⌄"}
+                </span>
+              </button>
+
+              {categoryMenuOpen && (
+                <div className="map-category-menu" role="listbox">
+                  {CATEGORIES.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      role="option"
+                      aria-selected={form.category === item.value}
+                      className={
+                        form.category === item.value ? "selected" : ""
+                      }
+                      onClick={() => {
+                        setForm({ ...form, category: item.value });
+                        setCategoryMenuOpen(false);
+                      }}
+                    >
+                      <span
+                        className="map-category-dot"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span>{item.label}</span>
+                      {form.category === item.value && (
+                        <span className="map-category-check">✓</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
             </label>
 
             <label>
@@ -869,10 +844,7 @@ export function MapExperience({
                 maxLength={500}
                 value={form.address}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
-                    address: e.target.value,
-                  })
+                  setForm({ ...form, address: e.target.value })
                 }
               />
             </label>
@@ -884,42 +856,62 @@ export function MapExperience({
                 maxLength={5000}
                 value={form.description}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
-                    description: e.target.value,
-                  })
+                  setForm({ ...form, description: e.target.value })
                 }
               />
             </label>
 
             <div className="map-coordinates">
-              <span>
-                Широта: {form.latitude.toFixed(6)}
-              </span>
-              <span>
-                Долгота: {form.longitude.toFixed(6)}
-              </span>
+              <span>Широта: {form.latitude.toFixed(6)}</span>
+              <span>Долгота: {form.longitude.toFixed(6)}</span>
             </div>
 
-            <label>
-              Фотографии (до 10 на точку)
+            <div className="map-photo-field">
+              <span className="map-photo-label">
+                Фотографии <small>до 10 на точку</small>
+              </span>
+
               <input
+                ref={photoInputRef}
+                className="map-photo-input"
                 type="file"
                 accept="image/*"
                 multiple
-                onChange={(e) =>
-                  setPhotoFiles(
-                    Array.from(e.target.files || []).slice(0, 10)
-                  )
-                }
+                onChange={handlePhotoChange}
               />
-            </label>
 
-            {photoFiles.length > 0 && (
-              <small>
-                Выбрано файлов: {photoFiles.length}
-              </small>
-            )}
+              <button
+                type="button"
+                className="map-photo-picker"
+                onClick={() => photoInputRef.current?.click()}
+              >
+                <span className="map-photo-picker-icon">＋</span>
+                <span>Выбрать фотографии</span>
+              </button>
+
+              {photoFiles.length > 0 && (
+                <div className="map-photo-selected">
+                  <div className="map-photo-count">
+                    Выбрано: {photoFiles.length} из 10
+                  </div>
+
+                  {photoFiles.map((file, index) => (
+                    <div className="map-photo-file" key={`${file.name}-${index}`}>
+                      <span className="map-photo-file-name">
+                        {file.name}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Убрать ${file.name}`}
+                        onClick={() => removePhoto(index)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="map-modal-actions">
               <button
@@ -930,10 +922,7 @@ export function MapExperience({
                 Отмена
               </button>
 
-              <button
-                type="submit"
-                disabled={saving}
-              >
+              <button type="submit" disabled={saving}>
                 {saving ? "Сохранение..." : "Сохранить"}
               </button>
             </div>
