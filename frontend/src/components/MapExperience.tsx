@@ -213,7 +213,7 @@ export function MapExperience({
   const selected =
     points.find((point) => point.id === selectedId) ?? null;
 
-  // Создание карты и её элементов управления.
+  // Создание карты без кнопок масштаба и компаса.
   useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
 
@@ -238,16 +238,7 @@ export function MapExperience({
       );
     });
 
-    map.addControl(
-      new maplibregl.NavigationControl({
-        showCompass: true,
-        showZoom: true,
-        visualizePitch: true,
-      }),
-      "top-right"
-    );
-
-    // Кнопка определения текущего местоположения.
+    // Оставляем только определение местоположения.
     map.addControl(
       new maplibregl.GeolocateControl({
         positionOptions: {
@@ -269,7 +260,6 @@ export function MapExperience({
         clusterRadius: 48,
       });
 
-      // Кластеры точек.
       map.addLayer({
         id: "map-points-clusters",
         type: "circle",
@@ -305,7 +295,6 @@ export function MapExperience({
         },
       });
 
-      // Цвет метки зависит от категории точки.
       map.addLayer({
         id: "map-points-single",
         type: "circle",
@@ -410,7 +399,7 @@ export function MapExperience({
     };
   }, []);
 
-  // При возвращении на карту пересчитываем её размеры.
+  // Пересчёт размеров карты при переключении вида.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || view !== "map") return;
@@ -431,9 +420,10 @@ export function MapExperience({
     markerRef.current?.remove();
 
     const marker = new maplibregl.Marker({
-      color: CATEGORIES.find(
-        (item) => item.value === form.category
-      )?.color || "#8393a5",
+      color:
+        CATEGORIES.find(
+          (item) => item.value === form.category
+        )?.color || "#8393a5",
       draggable: true,
     })
       .setLngLat([form.longitude, form.latitude])
@@ -619,21 +609,7 @@ export function MapExperience({
         </div>
       </header>
 
-      <div className="map-view-switch">
-        <button
-          className={view === "map" ? "active" : ""}
-          onClick={() => setView("map")}
-        >
-          Карта
-        </button>
-        <button
-          className={view === "list" ? "active" : ""}
-          onClick={() => setView("list")}
-        >
-          Список
-        </button>
-      </div>
-
+      {/* Поиск и категории сверху */}
       <div className="map-tools">
         <input
           value={search}
@@ -759,14 +735,6 @@ export function MapExperience({
               </div>
             </div>
           )}
-
-          {view === "map" && !selected && !loading && (
-            <div className="map-empty-card">
-              {filtered.length === 0
-                ? "Места не найдены"
-                : "Пока нет добавленных мест"}
-            </div>
-          )}
         </div>
 
         {view === "list" && (
@@ -774,10 +742,6 @@ export function MapExperience({
             {loading ? (
               <div className="empty">
                 Загрузка мест...
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="empty">
-                Места не найдены
               </div>
             ) : (
               filtered.map((point) => (
@@ -815,15 +779,34 @@ export function MapExperience({
         )}
       </div>
 
-      {owner && (
-        <button
-          className="map-add-button"
-          onClick={openNewPoint}
-        >
-          <span>＋</span>
-          Добавить точку
-        </button>
-      )}
+      {/* Нижняя панель */}
+      <div className="map-bottom-bar">
+        {owner && (
+          <button
+            className="map-add-button"
+            onClick={openNewPoint}
+          >
+            <span>＋</span>
+            Добавить точку
+          </button>
+        )}
+
+        <div className="map-view-switch">
+          <button
+            className={view === "map" ? "active" : ""}
+            onClick={() => setView("map")}
+          >
+            Карта
+          </button>
+
+          <button
+            className={view === "list" ? "active" : ""}
+            onClick={() => setView("list")}
+          >
+            Список
+          </button>
+        </div>
+      </div>
 
       {formOpen && owner && (
         <div
