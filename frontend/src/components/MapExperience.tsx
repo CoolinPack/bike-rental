@@ -143,6 +143,10 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
   const [navigationDestination, setNavigationDestination] =
     useState<NavigationDestination | null>(null);
 
+  // Состояние раскрытия панели навигации.
+  const [navigationPanelExpanded, setNavigationPanelExpanded] =
+    useState(false);
+
   const loadPoints = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -376,6 +380,18 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
       map.resize();
     });
   }, [view]);
+
+  // Обновляем размер карты при раскрытии и сворачивании навигации.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const frame = requestAnimationFrame(() => {
+      map.resize();
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [navigationPanelExpanded]);
 
   // Фотографии в качестве маркеров.
   // При масштабе до 14 показываем кластеры, после 14 — отдельные маркеры.
@@ -650,6 +666,8 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
   // Запускаем навигацию внутри приложения.
   const startNavigation = (point: MapPoint) => {
     setDetailsOpen(false);
+    setView("map");
+    setNavigationPanelExpanded(true);
 
     setNavigationDestination({
       latitude: point.latitude,
@@ -734,7 +752,11 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
             <MapNavigation
               map={mapRef.current}
               destination={navigationDestination}
-              onClose={() => setNavigationDestination(null)}
+              onExpandedChange={setNavigationPanelExpanded}
+              onFinish={() => {
+                setNavigationDestination(null);
+                setNavigationPanelExpanded(false);
+              }}
             />
           )}
         </div>
@@ -774,30 +796,33 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
         )}
       </div>
 
-      <div className="map-bottom-bar">
-        {owner && (
-          <button className="map-add-button" onClick={openNewPoint}>
-            <span>＋</span>
-            Добавить точку
-          </button>
-        )}
+      {/* Нижняя панель скрывается только при раскрытой навигации. */}
+      {!navigationPanelExpanded && (
+        <div className="map-bottom-bar">
+          {owner && (
+            <button className="map-add-button" onClick={openNewPoint}>
+              <span>＋</span>
+              Добавить точку
+            </button>
+          )}
 
-        <div className="map-view-switch">
-          <button
-            className={view === "map" ? "active" : ""}
-            onClick={() => setView("map")}
-          >
-            Карта
-          </button>
+          <div className="map-view-switch">
+            <button
+              className={view === "map" ? "active" : ""}
+              onClick={() => setView("map")}
+            >
+              Карта
+            </button>
 
-          <button
-            className={view === "list" ? "active" : ""}
-            onClick={() => setView("list")}
-          >
-            Список
-          </button>
+            <button
+              className={view === "list" ? "active" : ""}
+              onClick={() => setView("list")}
+            >
+              Список
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Подробная карточка места */}
       {detailsOpen && selected && (

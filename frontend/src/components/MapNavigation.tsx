@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PointerEvent } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { Feature, LineString } from "geojson";
 import "./MapNavigation.css";
@@ -44,7 +45,8 @@ type Props = {
     longitude: number;
     name: string;
   };
-  onClose: () => void;
+  onExpandedChange: (expanded: boolean) => void;
+  onFinish: () => void;
 };
 
 const ROUTE_SOURCE = "bike-rental-navigation-route";
@@ -103,8 +105,7 @@ function decodePolyline6(encoded: string): [number, number][] {
       }
     } while (byte >= 0x20);
 
-    latitude +=
-      result & 1 ? ~(result >> 1) : result >> 1;
+    latitude += result & 1 ? ~(result >> 1) : result >> 1;
 
     result = 0;
     shift = 0;
@@ -123,8 +124,7 @@ function decodePolyline6(encoded: string): [number, number][] {
       }
     } while (byte >= 0x20);
 
-    longitude +=
-      result & 1 ? ~(result >> 1) : result >> 1;
+    longitude += result & 1 ? ~(result >> 1) : result >> 1;
 
     coordinates.push([
       longitude / 1_000_000,
@@ -212,9 +212,11 @@ function getRouteCoordinates(
 export function MapNavigation({
   map,
   destination,
-  onClose,
+  onExpandedChange,
+  onFinish,
 }: Props) {
   const [mode, setMode] = useState<TravelMode>("bicycle");
+  const [expanded, setExpanded] = useState(true);
 
   const [status, setStatus] = useState(
     "Получаем ваше местоположение…"
@@ -249,6 +251,50 @@ export function MapNavigation({
   const trackingRef = useRef(false);
   const routeBuiltRef = useRef(false);
   const requestInFlightRef = useRef(false);
+
+  const swipeStartYRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+
+  // Сообщаем родительскому компоненту о состоянии панели.
+  useEffect(() => {
+    onExpandedChange(expanded);
+  }, [expanded, onExpandedChange]);
+
+  const handleGrabberPointerDown = (
+    event: PointerEvent<HTMLButtonElement>
+  ) => {
+    swipeStartYRef.current = event.clientY;
+    suppressClickRef.current = false;
+  };
+
+  const handleGrabberPointerUp = (
+    event: PointerEvent<HTMLButtonElement>
+  ) => {
+    if (swipeStartYRef.current === null) return;
+
+    const difference = event.clientY - swipeStartYRef.current;
+
+    swipeStartYRef.current = null;
+
+    if (Math.abs(difference) < 30) return;
+
+    suppressClickRef.current = true;
+
+    if (difference > 0) {
+      setExpanded(false);
+    } else {
+      setExpanded(true);
+    };
+  };
+
+  const handleGrabberClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+
+    setExpanded((current) => !current);
+  };
 
   // Синхронизируем режим для GPS-обработчика.
   useEffect(() => {
@@ -313,10 +359,7 @@ export function MapNavigation({
               costing: selectedMode,
               units: "kilometers",
               language: "ru-RU",
-
-              // Valhalla возвращает закодированную polyline6.
               shape_format: "polyline6",
-
               directions_options: {
                 units: "kilometers",
               },
@@ -403,9 +446,7 @@ export function MapNavigation({
 
         const bounds = coordinates.reduce(
           (result, coordinate) =>
-            result.extend(
-              coordinate as [number, number]
-            ),
+            result.extend(coordinate as [number, number]),
           new maplibregl.LngLatBounds(
             coordinates[0],
             coordinates[0]
@@ -484,8 +525,7 @@ export function MapNavigation({
       if (!positionMarkerRef.current) {
         const element = document.createElement("div");
 
-        element.className =
-          "map-navigation-user-marker";
+        element.className = "map-navigation-user-marker";
 
         positionMarkerRef.current =
           new maplibregl.Marker({
@@ -613,17 +653,14 @@ export function MapNavigation({
     };
   }, [handlePosition, map]);
 
-  const stopNavigation = () => {
+  const finishNavigation = () => {
     activeRef.current = false;
 
     requestRef.current += 1;
     requestInFlightRef.current = false;
 
     if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(
-        watchIdRef.current
-      );
-
+      navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
 
@@ -635,116 +672,156 @@ export function MapNavigation({
 
     clearRoute();
 
-    onClose();
+    onFinish();
   };
 
   return (
     <section
-      className="map-navigation-panel"
+      className={`map-navigation-panel ${
+        expanded ? "expanded" : "collapsed"
+      }`}
       aria-label="Навигация"
     >
-      <div className="map-navigation-grabber" />
+      <button
+        type="button"
+        className="map-navigation-grabber"
+        aria-label={
+          expanded
+            ? "Свернуть панель маршрута"
+            : "Развернуть панель маршрута"
+        }
+        aria-expanded={expanded}
+        onPointerDown={handleGrabberPointerDown}
+        onPointerUp={handleGrabberPointerUp}
+        onPointerCancel={() => {
+          swipeStartYRef.current = null;
+        }}
+        onClick={handleGrabberClick}
+      >
+        <span />
+      </button>
 
-      <div className="map-navigation-heading">
-        <div>
-          <span className="map-navigation-eyebrow">
-            МАРШРУТ ДО МЕСТА
+      {expanded ? (
+        <>
+          <div className="map-navigation-heading">
+            <div>
+              <span className="map-navigation-eyebrow">
+                МАРШРУТ ДО МЕСТА
+              </span>
+
+              <strong>{destination.name}</strong>
+            </div>
+
+            <button
+              type="button"
+              className="map-navigation-close"
+              aria-label="Свернуть навигацию"
+              onClick={() => setExpanded(false)}
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="map-navigation-modes">
+            <button
+              type="button"
+              className={mode === "bicycle" ? "active" : ""}
+              onClick={() => setMode("bicycle")}
+            >
+              Велосипед
+            </button>
+
+            <button
+              type="button"
+              className={mode === "pedestrian" ? "active" : ""}
+              onClick={() => setMode("pedestrian")}
+            >
+              Пешком
+            </button>
+          </div>
+
+          <div className="map-navigation-summary">
+            <div>
+              <strong>
+                {routeDistance === null
+                  ? "—"
+                  : formatDistance(routeDistance)}
+              </strong>
+              <span>Расстояние</span>
+            </div>
+
+            <div>
+              <strong>
+                {routeTime === null
+                  ? "—"
+                  : formatDuration(routeTime)}
+              </strong>
+              <span>В пути</span>
+            </div>
+
+            <div className="map-navigation-status">
+              <span
+                className={
+                  tracking
+                    ? "map-navigation-dot live"
+                    : "map-navigation-dot"
+                }
+              />
+              <span>{status}</span>
+            </div>
+          </div>
+
+          {maneuver && (
+            <div className="map-navigation-instruction">
+              <span>↗</span>
+              <p>{maneuver}</p>
+            </div>
+          )}
+
+          {error && (
+            <div className="map-navigation-error">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="map-navigation-stop"
+            onClick={finishNavigation}
+          >
+            Завершить маршрут
+          </button>
+
+          <p className="map-navigation-note">
+            GPS работает, пока Mini App открыт. Не закрывайте
+            приложение во время поездки.
+          </p>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="map-navigation-collapsed-info"
+          onClick={() => setExpanded(true)}
+        >
+          <span className="map-navigation-collapsed-name">
+            {destination.name}
           </span>
 
-          <strong>{destination.name}</strong>
-        </div>
-
-        <button
-          type="button"
-          className="map-navigation-close"
-          aria-label="Закрыть навигацию"
-          onClick={stopNavigation}
-        >
-          ×
-        </button>
-      </div>
-
-      <div className="map-navigation-modes">
-        <button
-          type="button"
-          className={
-            mode === "bicycle" ? "active" : ""
-          }
-          onClick={() => setMode("bicycle")}
-        >
-          Велосипед
-        </button>
-
-        <button
-          type="button"
-          className={
-            mode === "pedestrian" ? "active" : ""
-          }
-          onClick={() => setMode("pedestrian")}
-        >
-          Пешком
-        </button>
-      </div>
-
-      <div className="map-navigation-summary">
-        <div>
-          <strong>
+          <span className="map-navigation-collapsed-stats">
             {routeDistance === null
-              ? "—"
+              ? "Маршрут строится"
               : formatDistance(routeDistance)}
-          </strong>
-
-          <span>Расстояние</span>
-        </div>
-
-        <div>
-          <strong>
+            {" · "}
             {routeTime === null
               ? "—"
               : formatDuration(routeTime)}
-          </strong>
+          </span>
 
-          <span>В пути</span>
-        </div>
-
-        <div className="map-navigation-status">
-          <span
-            className={
-              tracking
-                ? "map-navigation-dot live"
-                : "map-navigation-dot"
-            }
-          />
-
-          <span>{status}</span>
-        </div>
-      </div>
-
-      {maneuver && (
-        <div className="map-navigation-instruction">
-          <span>↗</span>
-          <p>{maneuver}</p>
-        </div>
+          <span className="map-navigation-collapsed-arrow">
+            ⌃
+          </span>
+        </button>
       )}
-
-      {error && (
-        <div className="map-navigation-error">
-          {error}
-        </div>
-      )}
-
-      <button
-        type="button"
-        className="map-navigation-stop"
-        onClick={stopNavigation}
-      >
-        Завершить маршрут
-      </button>
-
-      <p className="map-navigation-note">
-        GPS работает, пока Mini App открыт. Не закрывайте
-        приложение во время поездки.
-      </p>
     </section>
   );
 }
