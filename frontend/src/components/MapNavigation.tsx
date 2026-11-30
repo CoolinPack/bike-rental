@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import type { Feature, LineString } from "geojson";
@@ -12,17 +13,23 @@ type ValhallaManeuver = {
   time?: number;
 };
 
+type RouteShape =
+  | string
+  | {
+      type?: "LineString";
+      coordinates?: [number, number][];
+    };
+
 type ValhallaResponse = {
   trip?: {
+    status?: number;
+    status_message?: string;
     summary?: {
       length?: number;
       time?: number;
     };
     legs?: Array<{
-      shape?: {
-        type?: "LineString";
-        coordinates?: [number, number][];
-      };
+      shape?: RouteShape;
       maneuvers?: ValhallaManeuver[];
     }>;
   };
@@ -32,7 +39,11 @@ type ValhallaResponse = {
 
 type Props = {
   map: maplibregl.Map;
-  destination: { latitude: number; longitude: number; name: string };
+  destination: {
+    latitude: number;
+    longitude: number;
+    name: string;
+  };
   onClose: () => void;
 };
 
@@ -40,16 +51,88 @@ const ROUTE_SOURCE = "bike-rental-navigation-route";
 const ROUTE_LAYER = "bike-rental-navigation-route-line";
 
 function formatDistance(km: number) {
-  if (km < 1) return `${Math.round(km * 1000)} м`;
+  if (km < 1) {
+    return `${Math.round(km * 1000)} м`;
+  }
+
   return `${km.toFixed(1).replace(".", ",")} км`;
 }
 
 function formatDuration(seconds: number) {
   const minutes = Math.max(1, Math.round(seconds / 60));
-  if (minutes < 60) return `${minutes} мин`;
+
+  if (minutes < 60) {
+    return `${minutes} мин`;
+  }
+
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
+
   return rest ? `${hours} ч ${rest} мин` : `${hours} ч`;
+}
+
+/**
+ * Декодирует encoded polyline с точностью 6 знаков,
+ * которую использует Valhalla.
+ *
+ * Результат: массив координат [longitude, latitude].
+ */
+function decodePolyline6(encoded: string): [number, number][] {
+  const coordinates: [number, number][] = [];
+
+  let index = 0;
+  let latitude = 0;
+  let longitude = 0;
+
+  while (index < encoded.length) {
+    let result = 0;
+    let shift = 0;
+    let byte: number;
+
+    do {
+      if (index >= encoded.length) {
+        throw new Error("Повреждённые данные маршрута.");
+      }
+
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+
+      if (shift > 30) {
+        throw new Error("Некорректный формат координат маршрута.");
+      }
+    } while (byte >= 0x20);
+
+    latitude +=
+      result & 1 ? ~(result >> 1) : result >> 1;
+
+    result = 0;
+    shift = 0;
+
+    do {
+      if (index >= encoded.length) {
+        throw new Error("Повреждённые данные маршрута.");
+      }
+
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+
+      if (shift > 30) {
+        throw new Error("Некорректный формат координат маршрута.");
+      }
+    } while (byte >= 0x20);
+
+    longitude +=
+      result & 1 ? ~(result >> 1) : result >> 1;
+
+    coordinates.push([
+      longitude / 1_000_000,
+      latitude / 1_000_000,
+    ]);
+  }
+
+  return coordinates;
 }
 
 function distanceMeters(
@@ -57,103 +140,252 @@ function distanceMeters(
   b: GeolocationCoordinates
 ) {
   const toRad = (value: number) => (value * Math.PI) / 180;
+
   const dLat = toRad(b.latitude - a.latitude);
   const dLon = toRad(b.longitude - a.longitude);
+
   const lat1 = toRad(a.latitude);
   const lat2 = toRad(b.latitude);
+
   const h =
     Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+    Math.cos(lat1) *
+      Math.cos(lat2) *
+      Math.sin(dLon / 2) ** 2;
+
+  return (
+    6371000 *
+    2 *
+    Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
+  );
 }
 
-export function MapNavigation({ map, destination, onClose }: Props) {
+function removeRouteFromMap(map: maplibregl.Map) {
+  if (map.getLayer(ROUTE_LAYER)) {
+    map.removeLayer(ROUTE_LAYER);
+  }
+
+  if (map.getSource(ROUTE_SOURCE)) {
+    map.removeSource(ROUTE_SOURCE);
+  }
+}
+
+function getRouteCoordinates(
+  shape: RouteShape | undefined
+): [number, number][] {
+  if (!shape) {
+    throw new Error("Сервер не вернул геометрию маршрута.");
+  }
+
+  let coordinates: [number, number][] | undefined;
+
+  if (typeof shape === "string") {
+    coordinates = decodePolyline6(shape);
+  } else if (
+    shape.type === "LineString" &&
+    Array.isArray(shape.coordinates)
+  ) {
+    coordinates = shape.coordinates;
+  }
+
+  if (!coordinates || coordinates.length < 2) {
+    throw new Error("Не удалось получить координаты маршрута.");
+  }
+
+  const valid = coordinates.every(
+    (coordinate) =>
+      Array.isArray(coordinate) &&
+      coordinate.length >= 2 &&
+      Number.isFinite(coordinate[0]) &&
+      Number.isFinite(coordinate[1]) &&
+      Math.abs(coordinate[0]) <= 180 &&
+      Math.abs(coordinate[1]) <= 90
+  );
+
+  if (!valid) {
+    throw new Error("Сервер вернул некорректные координаты маршрута.");
+  }
+
+  return coordinates;
+}
+
+export function MapNavigation({
+  map,
+  destination,
+  onClose,
+}: Props) {
   const [mode, setMode] = useState<TravelMode>("bicycle");
-  const [status, setStatus] = useState("Получаем ваше местоположение…");
-  const [routeDistance, setRouteDistance] = useState<number | null>(null);
-  const [routeTime, setRouteTime] = useState<number | null>(null);
+
+  const [status, setStatus] = useState(
+    "Получаем ваше местоположение…"
+  );
+
+  const [routeDistance, setRouteDistance] =
+    useState<number | null>(null);
+
+  const [routeTime, setRouteTime] =
+    useState<number | null>(null);
+
   const [maneuver, setManeuver] = useState("");
   const [error, setError] = useState("");
   const [tracking, setTracking] = useState(false);
 
   const watchIdRef = useRef<number | null>(null);
-  const positionMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const lastPositionRef = useRef<GeolocationPosition | null>(null);
-  const lastRoutedAtRef = useRef(0);
-  const requestRef = useRef(0);
-  const modeRef = useRef(mode);
-  const activeRef = useRef(true);
 
+  const positionMarkerRef =
+    useRef<maplibregl.Marker | null>(null);
+
+  const lastPositionRef =
+    useRef<GeolocationPosition | null>(null);
+
+  const lastRoutedAtRef = useRef(0);
+  const lastAttemptAtRef = useRef(0);
+
+  const requestRef = useRef(0);
+
+  const modeRef = useRef<TravelMode>(mode);
+
+  const activeRef = useRef(true);
+  const trackingRef = useRef(false);
+  const routeBuiltRef = useRef(false);
+  const requestInFlightRef = useRef(false);
+
+  // Синхронизируем режим для GPS-обработчика.
   useEffect(() => {
     modeRef.current = mode;
+
+    const position = lastPositionRef.current;
+
+    if (position && activeRef.current) {
+      void drawRoute(position, mode);
+    }
   }, [mode]);
 
   const clearRoute = useCallback(() => {
-    if (map.getLayer(ROUTE_LAYER)) map.removeLayer(ROUTE_LAYER);
-    if (map.getSource(ROUTE_SOURCE)) map.removeSource(ROUTE_SOURCE);
+    removeRouteFromMap(map);
+
+    routeBuiltRef.current = false;
+
     setRouteDistance(null);
     setRouteTime(null);
     setManeuver("");
   }, [map]);
 
   const drawRoute = useCallback(
-    async (position: GeolocationPosition, selectedMode: TravelMode) => {
+    async (
+      position: GeolocationPosition,
+      selectedMode: TravelMode
+    ) => {
+      if (!activeRef.current) return;
+
       const requestId = ++requestRef.current;
+
       const start = {
         lat: position.coords.latitude,
         lon: position.coords.longitude,
       };
 
+      requestInFlightRef.current = true;
+      lastAttemptAtRef.current = Date.now();
+
       setStatus("Строим маршрут…");
       setError("");
 
       try {
-        const response = await fetch("https://valhalla1.openstreetmap.de/route", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            locations: [
-              { lat: start.lat, lon: start.lon },
-              { lat: destination.latitude, lon: destination.longitude },
-            ],
-            costing: selectedMode,
-            units: "kilometers",
-            language: "ru-RU",
-            shape_format: "geojson",
-            directions_options: { units: "kilometers" },
-          }),
-        });
+        const response = await fetch(
+          "https://valhalla1.openstreetmap.de/route",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              locations: [
+                {
+                  lat: start.lat,
+                  lon: start.lon,
+                },
+                {
+                  lat: destination.latitude,
+                  lon: destination.longitude,
+                },
+              ],
+              costing: selectedMode,
+              units: "kilometers",
+              language: "ru-RU",
 
-        if (!response.ok) {
+              // Valhalla возвращает закодированную polyline6.
+              shape_format: "polyline6",
+
+              directions_options: {
+                units: "kilometers",
+              },
+            }),
+          }
+        );
+
+        const responseText = await response.text();
+
+        let data: ValhallaResponse;
+
+        try {
+          data = JSON.parse(responseText) as ValhallaResponse;
+        } catch {
           throw new Error(
-            response.status === 429
-              ? "Сервис маршрутов временно перегружен. Попробуйте позже."
-              : `Сервис маршрутов ответил ошибкой ${response.status}.`
+            `Сервис маршрутов вернул некорректный ответ (HTTP ${response.status}).`
           );
         }
 
-        const data = (await response.json()) as ValhallaResponse;
-        if (requestId !== requestRef.current || !activeRef.current) return;
+        if (
+          requestId !== requestRef.current ||
+          !activeRef.current
+        ) {
+          return;
+        }
+
+        if (!response.ok) {
+          const serverMessage =
+            data.error ||
+            data.trip?.status_message;
+
+          throw new Error(
+            serverMessage ||
+              `Сервис маршрутов ответил ошибкой HTTP ${response.status}.`
+          );
+        }
+
+        if (data.error) {
+          throw new Error(data.error);
+        }
 
         const trip = data.trip;
         const leg = trip?.legs?.[0];
-        const coordinates = leg?.shape?.coordinates;
 
-        if (!coordinates || coordinates.length < 2) {
-          throw new Error(data.error || "Не удалось построить маршрут до этой точки.");
+        if (!trip || !leg) {
+          throw new Error(
+            trip?.status_message ||
+              "Сервис не смог построить маршрут между этими точками."
+          );
         }
+
+        const coordinates = getRouteCoordinates(leg.shape);
 
         const feature: Feature<LineString> = {
           type: "Feature",
           properties: {},
-          geometry: { type: "LineString", coordinates },
+          geometry: {
+            type: "LineString",
+            coordinates,
+          },
         };
 
-        clearRoute();
+        removeRouteFromMap(map);
+
         map.addSource(ROUTE_SOURCE, {
           type: "geojson",
           data: feature,
         });
+
         map.addLayer({
           id: ROUTE_LAYER,
           type: "line",
@@ -171,40 +403,69 @@ export function MapNavigation({ map, destination, onClose }: Props) {
 
         const bounds = coordinates.reduce(
           (result, coordinate) =>
-            result.extend(coordinate as [number, number]),
+            result.extend(
+              coordinate as [number, number]
+            ),
           new maplibregl.LngLatBounds(
-            coordinates[0] as [number, number],
-            coordinates[0] as [number, number]
+            coordinates[0],
+            coordinates[0]
           )
         );
 
         map.fitBounds(bounds, {
-          padding: { top: 100, right: 45, bottom: 240, left: 45 },
+          padding: {
+            top: 100,
+            right: 45,
+            bottom: 240,
+            left: 45,
+          },
           maxZoom: 16,
           duration: 700,
         });
 
-        const summary = trip?.summary;
+        const summary = trip.summary;
+
         setRouteDistance(summary?.length ?? null);
         setRouteTime(summary?.time ?? null);
+
         setManeuver(
-          leg?.maneuvers?.[0]?.instruction ||
-            leg?.maneuvers?.[0]?.verbal_pre_transition_instruction ||
+          leg.maneuvers?.[0]?.instruction ||
+            leg.maneuvers?.[0]
+              ?.verbal_pre_transition_instruction ||
             "Следуйте по выделенному маршруту"
         );
-        setStatus("Маршрут построен");
+
+        routeBuiltRef.current = true;
         lastRoutedAtRef.current = Date.now();
+
+        setStatus("Маршрут построен");
+        setError("");
       } catch (cause) {
-        if (requestId !== requestRef.current || !activeRef.current) return;
-        setError(
+        if (
+          requestId !== requestRef.current ||
+          !activeRef.current
+        ) {
+          return;
+        }
+
+        const message =
           cause instanceof Error
             ? cause.message
-            : "Не удалось построить маршрут."
-        );
+            : "Не удалось построить маршрут.";
+
+        setError(message);
         setStatus("Не удалось построить маршрут");
+      } finally {
+        if (requestId === requestRef.current) {
+          requestInFlightRef.current = false;
+        }
       }
     },
-    [clearRoute, destination.latitude, destination.longitude, map]
+    [
+      destination.latitude,
+      destination.longitude,
+      map,
+    ]
   );
 
   const handlePosition = useCallback(
@@ -212,7 +473,9 @@ export function MapNavigation({ map, destination, onClose }: Props) {
       if (!activeRef.current) return;
 
       const previous = lastPositionRef.current;
+
       lastPositionRef.current = position;
+
       const lngLat: [number, number] = [
         position.coords.longitude,
         position.coords.latitude,
@@ -220,116 +483,177 @@ export function MapNavigation({ map, destination, onClose }: Props) {
 
       if (!positionMarkerRef.current) {
         const element = document.createElement("div");
-        element.className = "map-navigation-user-marker";
-        positionMarkerRef.current = new maplibregl.Marker({
-          element,
-          anchor: "center",
-        })
-          .setLngLat(lngLat)
-          .addTo(map);
+
+        element.className =
+          "map-navigation-user-marker";
+
+        positionMarkerRef.current =
+          new maplibregl.Marker({
+            element,
+            anchor: "center",
+          })
+            .setLngLat(lngLat)
+            .addTo(map);
       } else {
         positionMarkerRef.current.setLngLat(lngLat);
       }
 
-      if (!tracking) {
+      if (!trackingRef.current) {
+        trackingRef.current = true;
         setTracking(true);
-        map.easeTo({ center: lngLat, zoom: Math.max(map.getZoom(), 15) });
+
+        map.easeTo({
+          center: lngLat,
+          zoom: Math.max(map.getZoom(), 15),
+        });
       }
 
       const movedEnough =
         !previous ||
-        distanceMeters(previous.coords, position.coords) >= 80;
-      const shouldRebuild =
-        routeDistance === null ||
-        movedEnough ||
+        distanceMeters(
+          previous.coords,
+          position.coords
+        ) >= 80;
+
+      const timeToRebuild =
         Date.now() - lastRoutedAtRef.current > 45000;
 
-      if (shouldRebuild) {
+      const firstRouteNeeded =
+        !routeBuiltRef.current &&
+        Date.now() - lastAttemptAtRef.current > 10000;
+
+      const shouldRebuild =
+        firstRouteNeeded ||
+        (routeBuiltRef.current &&
+          (movedEnough || timeToRebuild));
+
+      if (
+        shouldRebuild &&
+        !requestInFlightRef.current
+      ) {
         void drawRoute(position, modeRef.current);
       }
     },
-    [drawRoute, map, routeDistance, tracking]
+    [drawRoute, map]
   );
 
+  // Запуск GPS и отслеживания положения.
   useEffect(() => {
     activeRef.current = true;
 
     if (!navigator.geolocation) {
-      setError("Геолокация не поддерживается этим устройством или браузером.");
+      setError(
+        "Геолокация не поддерживается этим устройством или браузером."
+      );
+
       setStatus("Геолокация недоступна");
+
       return;
     }
 
-    const onSuccess = (position: GeolocationPosition) => {
+    const onSuccess = (
+      position: GeolocationPosition
+    ) => {
       handlePosition(position);
     };
 
-    const onError = (geoError: GeolocationPositionError) => {
+    const onError = (
+      geoError: GeolocationPositionError
+    ) => {
       const message =
         geoError.code === geoError.PERMISSION_DENIED
           ? "Нет доступа к геолокации. Разрешите доступ к местоположению в Telegram или настройках браузера."
           : geoError.code === geoError.TIMEOUT
             ? "Не удалось определить местоположение вовремя. Попробуйте ещё раз."
             : "Не удалось получить местоположение устройства.";
+
       setError(message);
       setStatus("Ожидаем геолокацию");
     };
 
-    navigator.geolocation.getCurrentPosition(onSuccess, onError, {
-      enableHighAccuracy: true,
-      timeout: 20000,
-      maximumAge: 5000,
-    });
-
-    watchIdRef.current = navigator.geolocation.watchPosition(
+    navigator.geolocation.getCurrentPosition(
       onSuccess,
       onError,
       {
         enableHighAccuracy: true,
         timeout: 20000,
-        maximumAge: 3000,
+        maximumAge: 5000,
       }
     );
 
+    watchIdRef.current =
+      navigator.geolocation.watchPosition(
+        onSuccess,
+        onError,
+        {
+          enableHighAccuracy: true,
+          timeout: 20000,
+          maximumAge: 3000,
+        }
+      );
+
     return () => {
       activeRef.current = false;
+
       requestRef.current += 1;
+      requestInFlightRef.current = false;
+
       if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
+        navigator.geolocation.clearWatch(
+          watchIdRef.current
+        );
+
         watchIdRef.current = null;
       }
+
       positionMarkerRef.current?.remove();
       positionMarkerRef.current = null;
-      clearRoute();
-    };
-  }, [clearRoute, handlePosition]);
 
-  useEffect(() => {
-    const position = lastPositionRef.current;
-    if (position) void drawRoute(position, mode);
-  }, [mode, drawRoute]);
+      removeRouteFromMap(map);
+    };
+  }, [handlePosition, map]);
 
   const stopNavigation = () => {
     activeRef.current = false;
+
     requestRef.current += 1;
+    requestInFlightRef.current = false;
+
     if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
+      navigator.geolocation.clearWatch(
+        watchIdRef.current
+      );
+
       watchIdRef.current = null;
     }
+
     positionMarkerRef.current?.remove();
     positionMarkerRef.current = null;
+
+    trackingRef.current = false;
+    routeBuiltRef.current = false;
+
     clearRoute();
+
     onClose();
   };
 
   return (
-    <section className="map-navigation-panel" aria-label="Навигация">
+    <section
+      className="map-navigation-panel"
+      aria-label="Навигация"
+    >
       <div className="map-navigation-grabber" />
+
       <div className="map-navigation-heading">
         <div>
-          <span className="map-navigation-eyebrow">МАРШРУТ ДО МЕСТА</span>
+          <span className="map-navigation-eyebrow">
+            МАРШРУТ ДО МЕСТА
+          </span>
+
           <strong>{destination.name}</strong>
         </div>
+
         <button
           type="button"
           className="map-navigation-close"
@@ -343,14 +667,19 @@ export function MapNavigation({ map, destination, onClose }: Props) {
       <div className="map-navigation-modes">
         <button
           type="button"
-          className={mode === "bicycle" ? "active" : ""}
+          className={
+            mode === "bicycle" ? "active" : ""
+          }
           onClick={() => setMode("bicycle")}
         >
           Велосипед
         </button>
+
         <button
           type="button"
-          className={mode === "pedestrian" ? "active" : ""}
+          className={
+            mode === "pedestrian" ? "active" : ""
+          }
           onClick={() => setMode("pedestrian")}
         >
           Пешком
@@ -360,18 +689,33 @@ export function MapNavigation({ map, destination, onClose }: Props) {
       <div className="map-navigation-summary">
         <div>
           <strong>
-            {routeDistance === null ? "—" : formatDistance(routeDistance)}
+            {routeDistance === null
+              ? "—"
+              : formatDistance(routeDistance)}
           </strong>
+
           <span>Расстояние</span>
         </div>
+
         <div>
           <strong>
-            {routeTime === null ? "—" : formatDuration(routeTime)}
+            {routeTime === null
+              ? "—"
+              : formatDuration(routeTime)}
           </strong>
+
           <span>В пути</span>
         </div>
+
         <div className="map-navigation-status">
-          <span className={tracking ? "map-navigation-dot live" : "map-navigation-dot"} />
+          <span
+            className={
+              tracking
+                ? "map-navigation-dot live"
+                : "map-navigation-dot"
+            }
+          />
+
           <span>{status}</span>
         </div>
       </div>
@@ -383,7 +727,11 @@ export function MapNavigation({ map, destination, onClose }: Props) {
         </div>
       )}
 
-      {error && <div className="map-navigation-error">{error}</div>}
+      {error && (
+        <div className="map-navigation-error">
+          {error}
+        </div>
+      )}
 
       <button
         type="button"
@@ -392,8 +740,10 @@ export function MapNavigation({ map, destination, onClose }: Props) {
       >
         Завершить маршрут
       </button>
+
       <p className="map-navigation-note">
-        GPS работает, пока Mini App открыт. Не закрывайте приложение во время поездки.
+        GPS работает, пока Mini App открыт. Не закрывайте
+        приложение во время поездки.
       </p>
     </section>
   );
