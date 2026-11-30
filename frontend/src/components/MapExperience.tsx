@@ -5,6 +5,7 @@ import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./MapExperience.css";
 import { api } from "../api/client";
+import { MapNavigation } from "./MapNavigation";
 
 maplibregl.setWorkerUrl(mapWorkerUrl);
 
@@ -40,6 +41,12 @@ interface PointForm {
   category: Category;
   latitude: number;
   longitude: number;
+}
+
+interface NavigationDestination {
+  latitude: number;
+  longitude: number;
+  name: string;
 }
 
 const CATEGORIES: {
@@ -131,6 +138,10 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+
+  // Точка назначения для встроенной навигации.
+  const [navigationDestination, setNavigationDestination] =
+    useState<NavigationDestination | null>(null);
 
   const loadPoints = useCallback(async () => {
     setLoading(true);
@@ -636,6 +647,17 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
     setDetailsOpen(true);
   };
 
+  // Запускаем навигацию внутри приложения.
+  const startNavigation = (point: MapPoint) => {
+    setDetailsOpen(false);
+
+    setNavigationDestination({
+      latitude: point.latitude,
+      longitude: point.longitude,
+      name: point.name,
+    });
+  };
+
   const selectedCategory = categoryInfo(form.category);
 
   return (
@@ -705,6 +727,15 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
               </span>
               <button onClick={cancelAdding}>Отмена</button>
             </div>
+          )}
+
+          {/* Встроенная навигация поверх карты. */}
+          {navigationDestination && mapRef.current && (
+            <MapNavigation
+              map={mapRef.current}
+              destination={navigationDestination}
+              onClose={() => setNavigationDestination(null)}
+            />
           )}
         </div>
 
@@ -832,13 +863,7 @@ export function MapExperience({ owner = false }: { owner?: boolean }) {
               <div className="map-details-actions">
                 <button
                   className="map-route-button"
-                  onClick={() =>
-                    window.open(
-                      `https://www.google.com/maps/dir/?api=1&destination=${selected.latitude},${selected.longitude}`,
-                      "_blank",
-                      "noopener,noreferrer"
-                    )
-                  }
+                  onClick={() => startNavigation(selected)}
                 >
                   Маршрут
                 </button>
