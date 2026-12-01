@@ -11,6 +11,9 @@ class Settings(BaseSettings):
 
     database_url: str
     bot_token: str
+    park_token_encryption_key: str | None = None
+    init_data_max_age_seconds: int = 3600
+    init_data_future_skew_seconds: int = 60
     super_admin_id: int
     webapp_url: str = "http://localhost:5173"
     cors_origins: str = "http://localhost:5173"

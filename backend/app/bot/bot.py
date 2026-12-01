@@ -12,6 +12,7 @@ from aiogram.types import (
 )
 
 from app.config import settings
+from app.services.secrets import derive_webhook_secret
 
 logger = logging.getLogger(__name__)
 _DEFAULT_BOT: Bot | None = None
@@ -107,6 +108,7 @@ async def configure_park_bot(park_id: int, token: str, webhook_url: str) -> dict
         # У каждого парка собственный webhook URL: /tg/webhook/{park_id}.
         await bot.set_webhook(
             url=f"{webhook_url.rstrip('/')}/{park_id}",
+            secret_token=derive_webhook_secret(park_id, token),
             allowed_updates=["message"],
             drop_pending_updates=False,
         )

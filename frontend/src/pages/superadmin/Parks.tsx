@@ -16,6 +16,12 @@ interface ParkItem {
   bookings_count: number;
   revenue_usd: string;
   bot_token_configured: boolean;
+  trial_days?: number | null;
+  trial_started_at?: string | null;
+  trial_ends_at?: string | null;
+  trial_delete_at?: string | null;
+  trial_auto_delete_cancelled_at?: string | null;
+  subscription_started_at?: string | null;
 }
 
 const PLAN_LABEL: Record<string, string> = {
@@ -101,9 +107,10 @@ export function SuperParksPage() {
 }
 
 function ParkCard({ park, onClick }: { park: ParkItem; onClick: () => void }) {
-  const isExpired =
-    park.subscription_expires_at === null ||
-    new Date(park.subscription_expires_at) < new Date();
+  const isExpired = park.trial_started_at && !park.subscription_started_at
+    ? !!park.trial_ends_at && new Date(park.trial_ends_at) < new Date()
+    : park.subscription_expires_at === null ||
+      new Date(park.subscription_expires_at) < new Date();
 
   return (
     <div className="card" style={{ padding: 12 }} onClick={onClick}>
@@ -144,6 +151,11 @@ function ParkCard({ park, onClick }: { park: ParkItem; onClick: () => void }) {
           >
             {PLAN_LABEL[park.subscription_plan] ?? park.subscription_plan}
           </span>
+          {park.trial_started_at && !park.subscription_started_at && (
+            <span className="badge" style={{ background: "rgba(10,132,255,0.12)", color: "var(--accent)" }}>
+              Тестовый период
+            </span>
+          )}
           {!park.is_active && (
             <span className="badge badge-cancelled">Выключен</span>
           )}
@@ -175,6 +187,11 @@ function ParkCard({ park, onClick }: { park: ParkItem; onClick: () => void }) {
           Подписка до {formatDate(park.subscription_expires_at)}
         </div>
       )}
+      {park.trial_started_at && park.trial_ends_at && !park.subscription_started_at && (
+        <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+          Пробный период до {formatDate(park.trial_ends_at)}
+        </div>
+      )}
     </div>
   );
 }
@@ -184,7 +201,7 @@ interface ParkCreateForm {
   owner_telegram_id: string;
   bot_token: string;
   subscription_plan: "start" | "pro";
-  subscription_months: number;
+  trial_days: number;
   custom_price_usd: string;
   discount_percent: string;
 }
@@ -201,7 +218,7 @@ function ParkCreateModal({
     owner_telegram_id: "",
     bot_token: "",
     subscription_plan: "start",
-    subscription_months: 1,
+    trial_days: 7,
     custom_price_usd: "",
     discount_percent: "0",
   });
@@ -222,7 +239,7 @@ function ParkCreateModal({
         owner_telegram_id: Number(form.owner_telegram_id),
         bot_token: form.bot_token.trim() || null,
         subscription_plan: form.subscription_plan,
-        subscription_months: form.subscription_months,
+        trial_days: form.trial_days,
         custom_price_usd: form.custom_price_usd
           ? Number(form.custom_price_usd)
           : null,
@@ -279,7 +296,7 @@ function ParkCreateModal({
           style={{ marginBottom: 10 }}
         />
 
-        <label className="label">Подписка</label>
+        <label className="label">Тариф и лимит байков</label>
         <div className="option-list" style={{ marginBottom: 12 }}>
           <OptionRadio
             name="plan"
@@ -295,19 +312,19 @@ function ParkCreateModal({
           />
         </div>
 
-        <label className="label">Срок</label>
+        <label className="label">Пробный период</label>
         <div className="option-list" style={{ marginBottom: 12 }}>
           <OptionRadio
-            name="months"
-            label="1 месяц"
-            checked={form.subscription_months === 1}
-            onChange={() => setForm({ ...form, subscription_months: 1 })}
+            name="trial-days"
+            label="7 дней"
+            checked={form.trial_days === 7}
+            onChange={() => setForm({ ...form, trial_days: 7 })}
           />
           <OptionRadio
-            name="months"
-            label="3 месяца"
-            checked={form.subscription_months === 3}
-            onChange={() => setForm({ ...form, subscription_months: 3 })}
+            name="trial-days"
+            label="14 дней"
+            checked={form.trial_days === 14}
+            onChange={() => setForm({ ...form, trial_days: 14 })}
           />
         </div>
 
@@ -436,18 +453,33 @@ function ParkFormModal({
     }
   }
 
-  async function extend(months: 1 | 3) {
-    if (!confirm(`Продлить на ${months === 1 ? "1 месяц" : "3 месяца"}?`))
+  async function extend(months: 1 | 2 | 3) {
+    if (!confirm(`Активировать/продлить подписку на ${months} мес.?`))
       return;
     setError(null);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
-      await api.post(`/super/parks/${park.id}/extend`, { months });
-      setSuccessMsg(`Продлено на ${months === 1 ? "месяц" : "3 месяца"}`);
+      await api.post(`/super/parks/${park.id}/activate-subscription`, { months });
+      setSuccessMsg(`Подписка активирована на ${months} мес.`);
       onSaved();
     } catch (e: any) {
       setError(e.message || "Не удалось продлить");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function cancelAutoDelete() {
+    if (!confirm("Отменить автоматическое удаление? Парк останется заблокированным, данные и фото сохранятся до ручного решения.")) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.post(`/super/parks/${park.id}/cancel-trial-auto-delete`);
+      setSuccessMsg("Автоматическое удаление отменено. Парк остаётся заблокированным.");
+      onSaved();
+    } catch (e: any) {
+      setError(e.message || "Не удалось отменить удаление");
     } finally {
       setSubmitting(false);
     }
@@ -471,9 +503,10 @@ function ParkFormModal({
     }
   }
 
-  const isExpired =
-    park.subscription_expires_at === null ||
-    new Date(park.subscription_expires_at) < new Date();
+  const isExpired = park.trial_started_at && !park.subscription_started_at
+    ? !!park.trial_ends_at && new Date(park.trial_ends_at) < new Date()
+    : park.subscription_expires_at === null ||
+      new Date(park.subscription_expires_at) < new Date();
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -502,6 +535,19 @@ function ParkFormModal({
               valueColor={isExpired ? "var(--danger)" : undefined}
             />
           )}
+          {park.trial_started_at && (
+            <InfoRow
+              label="Пробный период"
+              value={park.trial_ends_at ? `до ${formatDate(park.trial_ends_at)}` : "не задан"}
+              valueColor={park.trial_ends_at && new Date(park.trial_ends_at) < new Date() ? "var(--danger)" : undefined}
+            />
+          )}
+          {park.trial_delete_at && !park.trial_auto_delete_cancelled_at && (
+            <InfoRow label="Автоудаление" value={formatDate(park.trial_delete_at)} valueColor="var(--danger)" />
+          )}
+          {park.trial_auto_delete_cancelled_at && !park.subscription_started_at && (
+            <InfoRow label="Автоудаление" value="Отменено вручную" />
+          )}
         </div>
 
         <div className="section-title" style={{ marginTop: 8 }}>
@@ -528,23 +574,28 @@ function ParkFormModal({
         </div>
 
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-          <button
-            className="btn"
-            onClick={() => extend(1)}
-            disabled={submitting}
-            style={{ flex: 1, padding: "10px 12px", fontSize: 13 }}
-          >
-            +1 месяц
-          </button>
-          <button
-            className="btn"
-            onClick={() => extend(3)}
-            disabled={submitting}
-            style={{ flex: 1, padding: "10px 12px", fontSize: 13 }}
-          >
-            +3 месяца
-          </button>
+          {([1, 2, 3] as const).map((months) => (
+            <button
+              key={months}
+              className="btn"
+              onClick={() => extend(months)}
+              disabled={submitting}
+              style={{ flex: 1, padding: "10px 8px", fontSize: 13 }}
+            >
+              {months} мес.
+            </button>
+          ))}
         </div>
+        {park.trial_started_at && !park.subscription_started_at && park.trial_ends_at && new Date(park.trial_ends_at) < new Date() && !park.trial_auto_delete_cancelled_at && (
+          <button
+            className="btn btn-secondary"
+            onClick={cancelAutoDelete}
+            disabled={submitting}
+            style={{ width: "100%", marginBottom: 16 }}
+          >
+            Отменить автоудаление (оставить данные)
+          </button>
+        )}
 
         <label
           style={{

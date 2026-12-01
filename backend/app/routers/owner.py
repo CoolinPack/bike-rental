@@ -545,6 +545,8 @@ async def get_owner_profile(
         """
         SELECT p.id, p.name, p.owner_telegram_id, p.subscription_plan,
                p.subscription_expires_at, p.bikes_limit, p.is_active,
+               p.trial_started_at, p.trial_ends_at, p.trial_delete_at,
+               p.subscription_started_at,
                (SELECT COUNT(*) FROM bikes WHERE park_id = p.id) AS bikes_count
         FROM parks p WHERE p.id = $1
         """,
@@ -555,13 +557,15 @@ async def get_owner_profile(
 
     now = _dt.now(_tz.utc)
     expires = row["subscription_expires_at"]
+    is_trial = row["trial_started_at"] is not None and row["subscription_started_at"] is None
+    effective_expiry = row["trial_ends_at"] if is_trial else expires
 
-    if expires is None:
+    if effective_expiry is None:
         is_expired = True
         days_left = 0
     else:
-        is_expired = expires < now
-        days_left = max(0, (expires - now).days)
+        is_expired = effective_expiry <= now
+        days_left = max(0, (effective_expiry - now).days)
 
     return OwnerProfile(
         park_id=row["id"],
@@ -574,6 +578,9 @@ async def get_owner_profile(
         bikes_limit=row["bikes_limit"],
         bikes_count=int(row["bikes_count"]),
         is_active=row["is_active"],
+        is_trial=is_trial,
+        trial_ends_at=row["trial_ends_at"],
+        trial_delete_at=row["trial_delete_at"],
     )
 
 

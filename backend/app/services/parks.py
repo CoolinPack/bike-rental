@@ -4,6 +4,7 @@ from decimal import Decimal
 import asyncpg
 
 from app.models.schemas import ParkCreate, ParkUpdate
+from app.services.secrets import encrypt_park_token, decrypt_park_token, park_token_fingerprint
 
 
 PLAN_PRICES = {
@@ -31,26 +32,33 @@ def add_months(dt: datetime, months: int) -> datetime:
 
 
 async def create_park(conn: asyncpg.Connection, data: ParkCreate) -> int:
+    if data.trial_days not in (7, 14):
+        raise ValueError("trial_days must be 7 or 14")
     now = datetime.now(timezone.utc)
-    expires = add_months(now, data.subscription_months) if data.subscription_months > 0 else None
+    trial_ends = now + timedelta(days=data.trial_days)
+    token = (data.bot_token or "").strip() or None
     park_id = await conn.fetchval(
         """
         INSERT INTO parks (
-            name, owner_telegram_id, bot_token, subscription_plan,
-            subscription_expires_at, custom_price_usd, discount_percent,
-            referred_by_park_id, is_active, bikes_limit
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9)
+            name, owner_telegram_id, bot_token, bot_token_fingerprint,
+            subscription_plan, subscription_expires_at, custom_price_usd,
+            discount_percent, referred_by_park_id, is_active, bikes_limit,
+            trial_days, trial_started_at, trial_ends_at
+        ) VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, TRUE, $9, $10, $11, $12)
         RETURNING id
         """,
         data.name,
         data.owner_telegram_id,
-        data.bot_token,
+        encrypt_park_token(token),
+        park_token_fingerprint(token),
         data.subscription_plan,
-        expires,
         data.custom_price_usd,
         data.discount_percent,
         data.referred_by_park_id,
         PLAN_LIMITS.get(data.subscription_plan, 10),
+        data.trial_days,
+        now,
+        trial_ends,
     )
     return int(park_id)
 
@@ -60,13 +68,19 @@ async def update_park(conn: asyncpg.Connection, park_id: int, data: ParkUpdate) 
     args: list = []
     idx = 1
 
-    for field in ("name", "owner_telegram_id", "bot_token", "subscription_plan",
+    for field in ("name", "owner_telegram_id", "subscription_plan",
                   "custom_price_usd", "discount_percent", "is_active"):
         value = getattr(data, field)
         if value is not None:
             fields.append(f"{field} = ${idx}")
             args.append(value)
             idx += 1
+
+    if data.bot_token is not None and data.bot_token.strip():
+        token = data.bot_token.strip()
+        fields.extend([f"bot_token = ${idx}", f"bot_token_fingerprint = ${idx + 1}"])
+        args.extend([encrypt_park_token(token), park_token_fingerprint(token)])
+        idx += 2
 
     if data.subscription_plan is not None:
         fields.append(f"bikes_limit = ${idx}")
@@ -88,6 +102,8 @@ async def list_parks(conn: asyncpg.Connection) -> list[dict]:
             p.id, p.name, p.owner_telegram_id, p.subscription_plan,
             p.subscription_expires_at, p.custom_price_usd, p.discount_percent,
             p.referred_by_park_id, p.is_active, p.created_at, p.bikes_limit,
+            p.trial_days, p.trial_started_at, p.trial_ends_at, p.trial_delete_at,
+            p.trial_auto_delete_cancelled_at, p.subscription_started_at,
             (p.bot_token IS NOT NULL AND p.bot_token <> '') AS bot_token_configured,
             COALESCE(b.bikes_count, 0) AS bikes_count,
             COALESCE(bk.bookings_count, 0) AS bookings_count,
@@ -112,7 +128,11 @@ async def list_parks(conn: asyncpg.Connection) -> list[dict]:
 
 async def get_park(conn: asyncpg.Connection, park_id: int) -> dict | None:
     row = await conn.fetchrow("SELECT * FROM parks WHERE id = $1", park_id)
-    return dict(row) if row else None
+    if not row:
+        return None
+    result = dict(row)
+    result["bot_token"] = decrypt_park_token(result.get("bot_token"))
+    return result
 
 
 async def delete_park(conn: asyncpg.Connection, park_id: int) -> None:
@@ -193,7 +213,14 @@ async def confirm_payment(
     final_amount = amount_override if amount_override is not None else req["amount_usd"]
 
     await conn.execute(
-        "UPDATE parks SET subscription_expires_at = $1 WHERE id = $2",
+        """
+        UPDATE parks
+        SET subscription_expires_at = $1,
+            subscription_started_at = COALESCE(subscription_started_at, NOW()),
+            trial_delete_at = NULL,
+            trial_auto_delete_cancelled_at = COALESCE(trial_auto_delete_cancelled_at, NOW())
+        WHERE id = $2
+        """,
         new_expires, park["id"],
     )
     await conn.execute(
@@ -283,7 +310,14 @@ async def extend_subscription(
         current = now
     new_expires = add_months(current, months)
     await conn.execute(
-        "UPDATE parks SET subscription_expires_at = $1 WHERE id = $2",
+        """
+        UPDATE parks
+        SET subscription_expires_at = $1,
+            subscription_started_at = COALESCE(subscription_started_at, NOW()),
+            trial_delete_at = NULL,
+            trial_auto_delete_cancelled_at = COALESCE(trial_auto_delete_cancelled_at, NOW())
+        WHERE id = $2
+        """,
         new_expires, park_id,
     )
     return {"ok": True, "new_expires_at": new_expires}

@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 
 import logging
 from decimal import Decimal
@@ -26,6 +27,7 @@ from app.config import settings
 from app.services import parks as parks_service
 from app.services import bikes as bikes_service
 from app.services.media_locks import lock_media_urls
+from app.services.secrets import park_token_fingerprint
 
 router = APIRouter(prefix="/super", tags=["super_admin"])
 logger = logging.getLogger(__name__)
@@ -56,6 +58,12 @@ async def list_parks(
             bookings_count=int(r["bookings_count"]),
             revenue_usd=Decimal(str(r["revenue_usd"])),
             bot_token_configured=bool(r["bot_token_configured"]),
+            trial_days=r["trial_days"],
+            trial_started_at=r["trial_started_at"],
+            trial_ends_at=r["trial_ends_at"],
+            trial_delete_at=r["trial_delete_at"],
+            trial_auto_delete_cancelled_at=r["trial_auto_delete_cancelled_at"],
+            subscription_started_at=r["subscription_started_at"],
         )
         for r in rows
     ]
@@ -69,10 +77,12 @@ async def create_park(
     ctx: UserContext = Depends(require_super_admin),
     db: asyncpg.Connection = Depends(get_db),
 ):
-    if data.subscription_months not in (1, 3):
-        raise HTTPException(400, "subscription_months must be 1 or 3")
+    if data.trial_days not in (7, 14):
+        raise HTTPException(400, "trial_days must be 7 or 14")
 
     if data.bot_token:
+        if not settings.park_token_encryption_key:
+            raise HTTPException(503, "PARK_TOKEN_ENCRYPTION_KEY не задан в настройках backend")
         if not settings.use_webhook or not settings.webhook_url:
             raise HTTPException(
                 503,
@@ -81,8 +91,8 @@ async def create_park(
             )
 
         duplicate = await db.fetchval(
-            "SELECT id FROM parks WHERE bot_token = $1",
-            data.bot_token,
+            "SELECT id FROM parks WHERE bot_token_fingerprint = $1",
+            park_token_fingerprint(data.bot_token),
         )
 
         if duplicate:
@@ -198,6 +208,8 @@ async def update_park(
     token_changed = token_submitted and new_token != old_token
 
     if token_changed:
+        if not settings.park_token_encryption_key:
+            raise HTTPException(503, "PARK_TOKEN_ENCRYPTION_KEY не задан в настройках backend")
         if not settings.use_webhook or not settings.webhook_url:
             raise HTTPException(
                 503,
@@ -209,10 +221,10 @@ async def update_park(
             """
             SELECT id
             FROM parks
-            WHERE bot_token = $1
+            WHERE bot_token_fingerprint = $1
               AND id <> $2
             """,
-            new_token,
+            park_token_fingerprint(new_token),
             park_id,
         )
 
@@ -337,10 +349,16 @@ async def delete_park(
         media_rows = await db.fetch(
             "SELECT photos, videos FROM bikes WHERE park_id = $1", park_id
         )
+        map_media_rows = await db.fetch(
+            "SELECT photos FROM map_points WHERE park_id = $1", park_id
+        )
         media_urls: set[str] = set()
         for row in media_rows:
             media_urls.update(str(url) for url in (row["photos"] or []) if url)
             media_urls.update(str(url) for url in (row["videos"] or []) if url)
+
+        for row in map_media_rows:
+            media_urls.update(str(url) for url in (row["photos"] or []) if url)
 
         await lock_media_urls(db, media_urls)
         await parks_service.delete_park(db, park_id)
@@ -351,6 +369,64 @@ async def delete_park(
             await bikes_service.queue_media_cleanup_in_transaction(
                 db, park_id, media_url
             )
+
+
+# ============ TRIAL / SUBSCRIPTION LIFECYCLE ============
+
+@router.post("/parks/{park_id}/activate-subscription")
+async def activate_trial_subscription(
+    park_id: int,
+    data: ExtendSubscriptionRequest,
+    ctx: UserContext = Depends(require_super_admin),
+    db: asyncpg.Connection = Depends(get_db),
+):
+    if data.months not in (1, 2, 3):
+        raise HTTPException(400, "months must be 1, 2 or 3")
+    now = datetime.now(timezone.utc)
+    async with db.transaction():
+        park = await db.fetchrow(
+            "SELECT id, subscription_expires_at FROM parks WHERE id = $1 FOR UPDATE",
+            park_id,
+        )
+        if not park:
+            raise HTTPException(404, "Park not found")
+        current = park["subscription_expires_at"]
+        if current is None or current < now:
+            current = now
+        new_expires = current + timedelta(days=30 * data.months)
+        await db.execute(
+            """
+            UPDATE parks
+            SET subscription_started_at = COALESCE(subscription_started_at, $2),
+                subscription_expires_at = $3,
+                trial_delete_at = NULL,
+                trial_auto_delete_cancelled_at = COALESCE(trial_auto_delete_cancelled_at, $2),
+                is_active = TRUE
+            WHERE id = $1
+            """,
+            park_id, now, new_expires,
+        )
+    return {"ok": True, "subscription_expires_at": new_expires}
+
+
+@router.post("/parks/{park_id}/cancel-trial-auto-delete")
+async def cancel_trial_auto_delete(
+    park_id: int,
+    ctx: UserContext = Depends(require_super_admin),
+    db: asyncpg.Connection = Depends(get_db),
+):
+    result = await db.execute(
+        """
+        UPDATE parks
+        SET trial_auto_delete_cancelled_at = NOW(), trial_delete_at = NULL
+        WHERE id = $1 AND trial_started_at IS NOT NULL
+          AND subscription_started_at IS NULL
+        """,
+        park_id,
+    )
+    if result.endswith("0"):
+        raise HTTPException(404, "Active expired trial not found")
+    return {"ok": True, "retained": True, "access_blocked": True}
 
 
 # ============ PAYMENTS ============

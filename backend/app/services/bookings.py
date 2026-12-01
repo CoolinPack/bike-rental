@@ -3,6 +3,8 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
+from app.services.secrets import decrypt_park_token
+
 from app.models.schemas import BookingRequestCreate
 
 
@@ -140,7 +142,7 @@ async def create_request(
                 total_price=total,
                 deposit_comment=data.deposit_comment,
                 park_id=park_id,
-                bot_token=park["bot_token"],
+                bot_token=decrypt_park_token(park["bot_token"]),
             )
     except Exception:
         import logging
@@ -345,7 +347,7 @@ async def accept_request(
                 end_date=row["end_date"],
                 total_price=row["total_price"],
                 park_id=park_id,
-                bot_token=park["bot_token"] if park else None,
+                bot_token=decrypt_park_token(park["bot_token"]) if park else None,
             )
     except Exception:
         import logging
@@ -391,7 +393,7 @@ async def reject_request(
                 plate_number=bike["plate_number"],
                 reason=reason,
                 park_id=park_id,
-                bot_token=park["bot_token"] if park else None,
+                bot_token=decrypt_park_token(park["bot_token"]) if park else None,
             )
     except Exception:
         import logging
@@ -409,6 +411,13 @@ async def bookings_due_reminders(conn: asyncpg.Connection) -> list[dict]:
         JOIN bikes b ON b.id = bk.bike_id
         JOIN parks p ON p.id = bk.park_id
         WHERE bk.status = 'active'
+          AND p.is_active = TRUE
+          AND (
+                (p.trial_started_at IS NOT NULL
+                 AND p.subscription_started_at IS NULL
+                 AND p.trial_ends_at > NOW())
+                OR p.subscription_expires_at > NOW()
+          )
           AND (
             (bk.end_date = (NOW() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 3
              AND bk.reminder_3_sent_at IS NULL)
@@ -419,7 +428,10 @@ async def bookings_due_reminders(conn: asyncpg.Connection) -> list[dict]:
         ORDER BY bk.end_date
         """
     )
-    return [dict(r) for r in rows]
+    result = [dict(r) for r in rows]
+    for item in result:
+        item["bot_token"] = decrypt_park_token(item.get("bot_token"))
+    return result
 
 
 async def claim_reminder(

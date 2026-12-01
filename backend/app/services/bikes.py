@@ -32,6 +32,10 @@ async def _queue_if_unused(
                 OR
                 COALESCE(videos, '[]'::jsonb)
                     @> jsonb_build_array($1::text)
+            UNION ALL
+            SELECT 1
+            FROM map_points
+            WHERE photos @> ARRAY[$1::text]
         )
         """,
         url,

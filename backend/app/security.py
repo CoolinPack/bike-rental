@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import json
+import time
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qsl
@@ -10,6 +12,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.config import settings
 from app.database import get_db
+from app.services.secrets import decrypt_park_token
 
 Role = Literal["client", "owner", "super_admin"]
 
@@ -41,6 +44,16 @@ def _validate_init_data(init_data: str, bot_token: str) -> dict | None:
     ).hexdigest()
 
     if not hmac.compare_digest(calculated_hash, received_hash):
+        return None
+
+    try:
+        auth_date = int(params.get("auth_date", ""))
+    except (TypeError, ValueError):
+        return None
+    now = int(time.time())
+    if auth_date > now + settings.init_data_future_skew_seconds:
+        return None
+    if now - auth_date > settings.init_data_max_age_seconds:
         return None
 
     return params
@@ -107,7 +120,8 @@ async def get_current_user(
             requested_park_id,
         )
         if park_auth and park_auth["bot_token"]:
-            params = _validate_init_data(init_data, park_auth["bot_token"])
+            token = decrypt_park_token(park_auth["bot_token"])
+            params = _validate_init_data(init_data, token)
             if params is not None:
                 verified_park_id = int(park_auth["id"])
     else:
@@ -117,14 +131,29 @@ async def get_current_user(
             "SELECT id, bot_token FROM parks WHERE is_active = TRUE AND bot_token IS NOT NULL"
         )
         for park_auth in park_tokens:
-            candidate = _validate_init_data(init_data, park_auth["bot_token"])
+            token = decrypt_park_token(park_auth["bot_token"])
+            candidate = _validate_init_data(init_data, token)
             if candidate is not None:
                 params = candidate
                 verified_park_id = int(park_auth["id"])
                 break
 
-    # Сохраняем совместимость с главным ботом. Если явно указан park_id,
-    # но его токен не подтвердил подпись, не принимаем данные главным токеном.
+    # Super-admin preview modes are signed by the platform bot, not by a
+    # tenant bot. Permit this fallback only for an explicitly requested mode
+    # and only after confirming the signed Telegram user is the super-admin.
+    if params is None and requested_park_id is not None and x_mode in (
+        "client", "owner", "super_admin"
+    ):
+        global_candidate = _validate_init_data(init_data, settings.bot_token)
+        if global_candidate is not None:
+            try:
+                global_user = json.loads(global_candidate.get("user", "{}"))
+                if int(global_user.get("id", 0)) == settings.super_admin_id:
+                    params = global_candidate
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pass
+
+    # Legacy global-bot access without a requested tenant remains supported.
     if params is None and requested_park_id is None:
         params = _validate_init_data(init_data, settings.bot_token)
 
@@ -240,10 +269,49 @@ async def get_current_user(
     )
 
 
+async def _require_active_park(
+    db: asyncpg.Connection,
+    park_id: int,
+    is_super_admin: bool = False,
+) -> None:
+    """Reject owner/client operations when the park is disabled or unlicensed."""
+    if is_super_admin:
+        return
+
+    park = await db.fetchrow(
+        """
+        SELECT is_active, trial_started_at, trial_ends_at,
+               subscription_started_at, subscription_expires_at
+        FROM parks
+        WHERE id = $1
+        """,
+        park_id,
+    )
+    if not park or not park["is_active"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Park not found or access is disabled",
+        )
+
+    now = datetime.now(timezone.utc)
+    if park["trial_started_at"] is not None and park["subscription_started_at"] is None:
+        if park["trial_ends_at"] is None or park["trial_ends_at"] <= now:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Trial period has expired",
+            )
+    elif park["subscription_expires_at"] is None or park["subscription_expires_at"] <= now:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Subscription has expired",
+        )
+
+
 # ============ Зависимости ролей ============
 
 async def require_owner(
     ctx: UserContext = Depends(get_current_user),
+    db: asyncpg.Connection = Depends(get_db),
 ) -> UserContext:
     if ctx.role != "owner":
         raise HTTPException(
@@ -253,6 +321,7 @@ async def require_owner(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="No park bound to user"
         )
+    await _require_active_park(db, ctx.park_id, ctx.is_super_admin)
     return ctx
 
 
@@ -268,9 +337,17 @@ async def require_super_admin(
 
 async def require_client(
     ctx: UserContext = Depends(get_current_user),
+    db: asyncpg.Connection = Depends(get_db),
 ) -> UserContext:
     if ctx.role != "client":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Client access required"
+        )
+    if ctx.park_id is not None:
+        await _require_active_park(db, ctx.park_id, ctx.is_super_admin)
+    elif not ctx.is_super_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No park is bound to this client session",
         )
     return ctx

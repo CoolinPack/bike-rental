@@ -13,6 +13,9 @@ interface OwnerProfile {
   bikes_limit: number;
   bikes_count: number;
   is_active: boolean;
+  is_trial?: boolean;
+  trial_ends_at?: string | null;
+  trial_delete_at?: string | null;
 }
 
 const SUPPORT_URL = "https://t.me/your_support_username";
@@ -89,7 +92,7 @@ export function OwnerProfilePage() {
         </div>
       </div>
 
-      <div className="section-title">Подписка</div>
+      <div className="section-title">{profile.is_trial ? "Пробный период" : "Подписка"}</div>
 
       <div
         className="card"
@@ -113,7 +116,7 @@ export function OwnerProfilePage() {
         >
           <div>
             <div style={{ fontWeight: 600, fontSize: 16 }}>
-              {isPro ? "Про" : "Старт"} — {isPro ? "49$" : "17$"} / мес
+              {profile.is_trial ? `Пробный период — ${profile.days_left} дн.` : `${isPro ? "Про" : "Старт"} — ${isPro ? "49$" : "17$"} / мес`}
             </div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
               {profile.bikes_count} из {profile.bikes_limit} байков
@@ -134,9 +137,14 @@ export function OwnerProfilePage() {
           </span>
         </div>
 
-        {profile.subscription_expires_at && (
+        {(profile.is_trial ? profile.trial_ends_at : profile.subscription_expires_at) && (
           <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-            До {formatDate(profile.subscription_expires_at)}
+            До {formatDate((profile.is_trial ? profile.trial_ends_at : profile.subscription_expires_at)!)}
+          </div>
+        )}
+        {profile.trial_delete_at && (
+          <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+            Хранение данных после окончания пробного периода до {formatDate(profile.trial_delete_at)}
           </div>
         )}
 

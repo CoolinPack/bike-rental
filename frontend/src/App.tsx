@@ -56,11 +56,26 @@ function App() {
     (window as any).Telegram?.WebApp?.ready?.();
     (window as any).Telegram?.WebApp?.expand?.();
 
-    api
-      .get<Me>("/auth/me")
-      .then((data) => setMe(data))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+    let mounted = true;
+    const refreshAccess = () => {
+      api
+        .get<Me>("/auth/me")
+        .then((data) => {
+          if (mounted) setMe(data);
+        })
+        .catch((e) => {
+          if (mounted) setError(e.message);
+        })
+        .finally(() => {
+          if (mounted) setLoading(false);
+        });
+    };
+    refreshAccess();
+    const accessTimer = window.setInterval(refreshAccess, 60_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(accessTimer);
+    };
   }, [setMe, setInitData]);
 
   if (loading) return <div className="empty">Загрузка…</div>;
@@ -90,6 +105,30 @@ function App() {
             Войти
           </button>
           {error && <div style={{ color: "var(--danger)" }}>{error}</div>}
+        </div>
+      </div>
+    );
+  }
+
+  if (!me.is_super_admin && me.access_active === false) {
+    return (
+      <div className="page" style={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
+        <div className="card col" style={{ width: "100%", maxWidth: 440, padding: 24, textAlign: "center" }}>
+          <h1 className="page-title" style={{ margin: 0 }}>Доступ приостановлен</h1>
+          <div className="muted">{me.access_blocked_reason || "Срок доступа к парку завершён."}</div>
+          {me.trial_delete_at && (
+            <div style={{ marginTop: 8 }}>
+              Данные и фотографии будут храниться до {new Date(me.trial_delete_at).toLocaleString("ru-RU")}.
+            </div>
+          )}
+          {me.subscription_expires_at && (
+            <div style={{ marginTop: 8 }}>
+              Подписка истекла {new Date(me.subscription_expires_at).toLocaleDateString("ru-RU")}.
+            </div>
+          )}
+          <div className="muted" style={{ fontSize: 13 }}>
+            Для восстановления доступа обратитесь к администратору парка.
+          </div>
         </div>
       </div>
     );

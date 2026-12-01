@@ -35,6 +35,28 @@ def _ext_for_type(content_type: str) -> str:
     }.get(content_type, "")
 
 
+def _detect_file_type(content: bytes, kind: str) -> str | None:
+    if kind == "image":
+        if content.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if content.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+            return "image/webp"
+        return None
+
+    if kind == "video":
+        if len(content) >= 12 and content[4:8] == b"ftyp":
+            brand = content[8:12]
+            if brand == b"qt  ":
+                return "video/quicktime"
+            return "video/mp4"
+        if content.startswith(b"\x1a\x45\xdf\xa3"):
+            return "video/webm"
+        return None
+    return None
+
+
 def _selected_backend() -> str:
     requested = (settings.storage_backend or "auto").strip().lower()
 
@@ -200,14 +222,12 @@ async def save_upload(
 
     if kind == "image":
         if file.content_type not in ALLOWED_IMAGE_TYPES:
-            raise ValueError(f"Unsupported image type: {file.content_type}")
-
+            raise ValueError(f"Unsupported declared image type: {file.content_type}")
         max_size = MAX_IMAGE_SIZE
 
     elif kind == "video":
         if file.content_type not in ALLOWED_VIDEO_TYPES:
-            raise ValueError(f"Unsupported video type: {file.content_type}")
-
+            raise ValueError(f"Unsupported declared video type: {file.content_type}")
         max_size = MAX_VIDEO_SIZE
 
     else:
@@ -241,6 +261,23 @@ async def save_upload(
         raise ValueError("Uploaded file is empty")
 
     content = b"".join(chunks)
+    detected_type = _detect_file_type(content, kind)
+    allowed = ALLOWED_IMAGE_TYPES if kind == "image" else ALLOWED_VIDEO_TYPES
+    if detected_type not in allowed:
+        raise ValueError("File contents do not match an allowed image/video format")
+    if kind == "image" and detected_type != file.content_type:
+        raise ValueError("Image content does not match the declared MIME type")
+    if kind == "video":
+        compatible_video_types = {detected_type}
+        if detected_type in {"video/mp4", "video/quicktime"}:
+            compatible_video_types = {"video/mp4", "video/quicktime"}
+        if file.content_type not in compatible_video_types:
+            raise ValueError("Video content does not match the declared MIME type")
+
+    # Use the detected signature, never the client-provided filename/MIME,
+    # to choose the stored extension and object Content-Type.
+    stored_type = detected_type
+    extension = _ext_for_type(stored_type)
 
     backend = _selected_backend()
 
@@ -260,7 +297,7 @@ async def save_upload(
             kind,
             extension,
             park_id,
-            file.content_type,
+            stored_type,
         )
 
     # Local storage is for development or a persistent mounted volume only.

@@ -26,6 +26,11 @@ class MeResponse(BaseModel):
     is_super_admin: bool
     park_id: int | None = None
     park_name: str | None = None
+    access_active: bool = True
+    access_blocked_reason: str | None = None
+    trial_ends_at: datetime | None = None
+    trial_delete_at: datetime | None = None
+    subscription_expires_at: datetime | None = None
     user: TelegramUser
 
 
@@ -36,7 +41,7 @@ class ParkCreate(BaseModel):
     owner_telegram_id: int
     bot_token: str | None = None
     subscription_plan: Literal["start", "pro"] = "start"
-    subscription_months: int = 1
+    trial_days: Literal[7, 14] = 7
     custom_price_usd: Decimal | None = None
     discount_percent: Decimal = Decimal("0")
     referred_by_park_id: int | None = None
@@ -67,6 +72,12 @@ class ParkItem(BaseModel):
     bookings_count: int
     revenue_usd: Decimal
     bot_token_configured: bool = False
+    trial_days: int | None = None
+    trial_started_at: datetime | None = None
+    trial_ends_at: datetime | None = None
+    trial_delete_at: datetime | None = None
+    trial_auto_delete_cancelled_at: datetime | None = None
+    subscription_started_at: datetime | None = None
 
 
 class ParkListResponse(BaseModel):
@@ -388,6 +399,9 @@ class OwnerProfile(BaseModel):
     bikes_limit: int
     bikes_count: int
     is_active: bool
+    is_trial: bool = False
+    trial_ends_at: datetime | None = None
+    trial_delete_at: datetime | None = None
 
 
 # ============ PHOTO REORDER ============

@@ -6,6 +6,11 @@ export interface Me {
   is_super_admin: boolean;
   park_id: number | null;
   park_name: string | null;
+  access_active?: boolean;
+  access_blocked_reason?: string | null;
+  trial_ends_at?: string | null;
+  trial_delete_at?: string | null;
+  subscription_expires_at?: string | null;
   user: {
     id: number;
     first_name?: string;
