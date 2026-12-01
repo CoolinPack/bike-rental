@@ -253,6 +253,82 @@ async def complete_booking(
         )
 
 
+
+async def complete_owner_booking(
+    conn: asyncpg.Connection,
+    park_id: int,
+    booking_id: int,
+) -> None:
+    """Allow a park owner to complete an active rental in their own park."""
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            """
+            SELECT * FROM bookings
+            WHERE id = $1 AND park_id = $2
+            """,
+            booking_id,
+            park_id,
+        )
+
+        if not row:
+            raise PermissionError("Booking not found")
+
+        # Serialize completion with booking acceptance and extensions.
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock($1)",
+            row["bike_id"],
+        )
+
+        row = await conn.fetchrow(
+            """
+            SELECT * FROM bookings
+            WHERE id = $1 AND park_id = $2
+            FOR UPDATE
+            """,
+            booking_id,
+            park_id,
+        )
+
+        if not row:
+            raise PermissionError("Booking not found")
+
+        if row["status"] != "active":
+            raise ValueError(
+                f"Booking is {row['status']}, cannot complete"
+            )
+
+        await conn.execute(
+            """
+            UPDATE bookings
+            SET status = 'completed'
+            WHERE id = $1 AND park_id = $2
+            """,
+            booking_id,
+            park_id,
+        )
+
+        # Keep the bike unavailable if another pending/active booking
+        # still overlaps its rental dates.
+        if not await has_overlap(
+            conn,
+            row["bike_id"],
+            row["start_date"],
+            row["end_date"],
+            exclude_booking_id=booking_id,
+        ):
+            await conn.execute(
+                """
+                UPDATE bikes
+                SET status = 'available'
+                WHERE id = $1
+                  AND park_id = $2
+                  AND status = 'rented'
+                """,
+                row["bike_id"],
+                park_id,
+            )
+
+
 # ============ OWNER: заявки ============
 
 async def list_owner_requests(

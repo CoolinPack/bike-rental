@@ -453,6 +453,27 @@ async def accept_request(
     return result
 
 
+
+@router.post("/requests/{booking_id}/complete")
+async def complete_owner_booking(
+    booking_id: int,
+    ctx: UserContext = Depends(require_owner),
+    db: asyncpg.Connection = Depends(get_db),
+):
+    try:
+        await bookings_service.complete_owner_booking(
+            db,
+            _park(ctx),
+            booking_id,
+        )
+    except PermissionError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    return {"ok": True}
+
+
 @router.post("/requests/{booking_id}/reject")
 async def reject_request(
     booking_id: int,

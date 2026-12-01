@@ -85,7 +85,7 @@ export function OwnerRequestsPage() {
     if (!confirm("Завершить аренду и вернуть байк в гараж?")) return;
     setActing(id);
     try {
-      await api.post(`/client/bookings/${id}/complete`);
+      await api.post(`/owner/requests/${id}/complete`);
       reload();
       setSelected(null);
     } catch (e: any) {
